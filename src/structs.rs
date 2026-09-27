@@ -4,3 +4,10 @@ use serde::Serialize;
 pub struct HealthResponse {
     pub status: &'static str,
 }
+
+#[derive(Clone)]
+pub struct Config {
+    pub server_host: String,
+    pub server_port: u16,
+    pub database_url: String,
+}
