@@ -1,17 +1,14 @@
 mod config;
+mod error;
 mod routes;
+mod security;
 mod state;
 mod structs;
 
-use anyhow::Result;
-use axum::{
-    http::{HeaderValue, Method},
-};
+use anyhow::{Context, Result};
+use axum::http::{HeaderValue, Method, header};
 use sqlx::postgres::PgPoolOptions;
-use tower_http::{
-    cors::{Any, CorsLayer},
-    trace::TraceLayer
-};
+use tower_http::{cors::CorsLayer, trace::TraceLayer};
 use tracing_subscriber::EnvFilter;
 
 use state::AppState;
@@ -41,7 +38,24 @@ async fn main() -> Result<()> {
 
     tracing::info!("Database connection established");
 
-    let state = AppState { db };
+    // Run database migrations to ensure the schema is up-to-date
+    tracing::info!("Running database migrations...");
+    sqlx::migrate!("./migrations")
+        .run(&db)
+        .await
+        .context("Failed to run database migrations")?;
+
+    // Dummy password hash for authentication purposes
+    let dummy_password_hash = security::hash_password_sync("DummyPassword1!")
+        .expect("Failed to initialize password hashing");
+
+    // Initialize the application state
+    let state = AppState {
+        db,
+        frontend_origin: config.frontend_origin.clone(),
+        auth_cookie_secure: config.auth_cookie_secure,
+        dummy_password_hash,
+    };
 
     // Configure CORS for the application
     let cors = CorsLayer::new()
@@ -55,9 +69,13 @@ async fn main() -> Result<()> {
             Method::POST,
             Method::PUT,
             Method::PATCH,
-            Method::DELETE
+            Method::DELETE,
         ])
-        .allow_headers(Any);
+        .allow_headers(
+            [header::CONTENT_TYPE,
+            header::ACCEPT]
+        )
+        .allow_credentials(true);
 
     // Build the application with routes and middleware
     let app = routes::router()
