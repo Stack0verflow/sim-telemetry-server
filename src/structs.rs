@@ -9,5 +9,6 @@ pub struct HealthResponse {
 pub struct Config {
     pub server_host: String,
     pub server_port: u16,
+    pub frontend_origin: String,
     pub database_url: String,
 }

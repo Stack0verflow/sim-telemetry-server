@@ -1,6 +1,6 @@
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 
-use crate::{state::{self, AppState}, structs::HealthResponse};
+use crate::{state::AppState, structs::HealthResponse};
 
 async fn health() -> Json<HealthResponse> {
     Json(HealthResponse { status: "ok" })

@@ -4,7 +4,14 @@ mod state;
 mod structs;
 
 use anyhow::Result;
+use axum::{
+    http::{HeaderValue, Method},
+};
 use sqlx::postgres::PgPoolOptions;
+use tower_http::cors::{
+    Any, CorsLayer
+};
+
 use state::AppState;
 use structs::Config;
 
@@ -22,8 +29,24 @@ async fn main() -> Result<()> {
 
     let state = AppState { db };
 
+    let cors = CorsLayer::new()
+        .allow_origin(
+            config.frontend_origin
+                .parse::<HeaderValue>()
+                .unwrap()
+        )
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE
+        ])
+        .allow_headers(Any);
+
     let app = routes::router()
-        .with_state(state);
+        .with_state(state)
+        .layer(cors);
 
     let address = format!("{}:{}", config.server_host, config.server_port);
 
