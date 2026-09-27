@@ -8,11 +8,11 @@ use serde::Serialize;
 #[derive(Debug)]
 /**
  * Represents an error that can be returned by the API.
- * 
- * `status` - The HTTP status code associated with the error.
- * `code` - A machine-readable error code (e.g. INVALID_CREDENTIALS).
- * `message` - A human-readable error message.
- * `field` - The specific field related to the error, if applicable.
+ *
+ * * `status` - The HTTP status code associated with the error.
+ * * `code` - A machine-readable error code (e.g. INVALID_CREDENTIALS).
+ * * `message` - A human-readable error message.
+ * * `field` - The specific field related to the error, if applicable.
  */
 pub struct ApiError {
     status: StatusCode,
@@ -30,9 +30,9 @@ struct ErrorResponse {
 /**
  * Represents the body of an error response returned by the API.
  *
- * `code` - A machine-readable error code (e.g. INVALID_CREDENTIALS).
- * `message` - A human-readable error message.
- * `field` - The specific field related to the error, if applicable.
+ * * `code` - A machine-readable error code (e.g. INVALID_CREDENTIALS).
+ * * `message` - A human-readable error message.
+ * * `field` - The specific field related to the error, if applicable.
  */
 struct ErrorBody {
     code: &'static str,
@@ -49,8 +49,8 @@ impl ApiError {
      * Creates a new API error representing a validation failure.
      *
      * # Arguments
-     * `message` - A human-readable error message describing the validation failure.
-     * `field` - The specific field related to the validation error.
+     * * `message` - A human-readable error message describing the validation failure.
+     * * `field` - The specific field related to the validation error.
      */
     pub fn validation(message: impl Into<String>, field: &'static str) -> Self {
         Self {
@@ -65,7 +65,7 @@ impl ApiError {
      * Creates a new API error representing an invalid JSON request.
      *
      * # Arguments
-     * `message` - A human-readable error message describing the invalid JSON.
+     * * `message` - A human-readable error message describing the invalid JSON.
      */
     pub fn invalid_json(message: impl Into<String>) -> Self {
         Self {

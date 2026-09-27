@@ -1,3 +1,4 @@
+mod auth;
 mod config;
 mod error;
 mod routes;
@@ -11,6 +12,7 @@ use sqlx::postgres::PgPoolOptions;
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 use tracing_subscriber::EnvFilter;
 
+use auth::AuthService;
 use state::AppState;
 use structs::Config;
 
@@ -51,10 +53,10 @@ async fn main() -> Result<()> {
 
     // Initialize the application state
     let state = AppState {
-        db,
+        db: db.clone(),
+        auth: AuthService::new(db, dummy_password_hash),
         frontend_origin: config.frontend_origin.clone(),
         auth_cookie_secure: config.auth_cookie_secure,
-        dummy_password_hash,
     };
 
     // Configure CORS for the application
