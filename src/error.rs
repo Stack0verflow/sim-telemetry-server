@@ -113,6 +113,18 @@ impl ApiError {
     }
 
     /**
+     * Creates a new API error indicating that the current password is incorrect.
+     */
+    pub fn invalid_current_password() -> Self {
+        Self {
+            status: StatusCode::UNAUTHORIZED,
+            code: "INVALID_CURRENT_PASSWORD",
+            message: "Current password is incorrect".to_string(),
+            field: Some("currentPassword"),
+        }
+    }
+
+    /**
      * Creates a new API error indicating that authentication is required.
      */
     pub fn unauthenticated() -> Self {

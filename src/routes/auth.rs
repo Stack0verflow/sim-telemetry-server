@@ -3,13 +3,16 @@ use axum::{
     extract::{State, rejection::JsonRejection},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, patch, post},
 };
 
 use crate::{
     auth::{
         AuthServiceError,
-        models::{AuthResponse, LoginRequest, PublicUser, SignupRequest},
+        models::{
+            AuthResponse, ChangePasswordRequest, ChangeProfileRequest, LoginRequest, PublicUser,
+            SignupRequest,
+        },
     },
     error::ApiError,
     state::AppState,
@@ -24,6 +27,8 @@ pub fn router() -> Router<AppState> {
         .route("/login", post(login))
         .route("/me", get(me))
         .route("/logout", post(logout))
+        .route("/change/profile", patch(change_profile))
+        .route("/change/password", patch(change_password))
 }
 
 /**
@@ -145,6 +150,66 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<Res
         [(header::SET_COOKIE, cookie)]
     )
         .into_response())
+}
+
+/**
+ * Handles the update of the authenticated user's username and/or email address.
+ * 
+ * # Arguments
+ * * `state` - The application state containing the authentication service and configuration.
+ * * `headers` - The HTTP headers of the incoming request.
+ * * `payload` - The JSON payload containing the new username and/or email address.
+ *
+ * # Returns
+ * A `Json<AuthResponse>` containing the updated user's information, or an `ApiError` if the operation fails.
+ */
+async fn change_profile(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    payload: Result<Json<ChangeProfileRequest>, JsonRejection>,
+) -> Result<Json<AuthResponse>, ApiError> {
+    // validate the origin of the request
+    validate_origin(&state, &headers)?;
+
+    let session_token = session_token(&headers)
+        .ok_or_else(ApiError::unauthenticated)?;
+    let Json(request) = payload
+        .map_err(invalid_json)?;
+    let user = state.auth.change_profile(&session_token, request)
+        .await
+        .map_err(service_error)?;
+
+    Ok(Json(AuthResponse { user }))
+}
+
+/**
+ * Handles the update of the authenticated user's password and revokes all other sessions except the current one.
+ * 
+ * # Arguments
+ * * `state` - The application state containing the authentication service and configuration.
+ * * `headers` - The HTTP headers of the incoming request.
+ * * `payload` - The JSON payload containing the current and new password.
+ *
+ * # Returns
+ * A `204 No Content` status code indicating the result of the operation, or an `ApiError` if the operation fails.
+ */
+async fn change_password(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    payload: Result<Json<ChangePasswordRequest>, JsonRejection>,
+) -> Result<StatusCode, ApiError> {
+    // validate the origin of the request
+    validate_origin(&state, &headers)?;
+
+    let session_token = session_token(&headers)
+        .ok_or_else(ApiError::unauthenticated)?;
+    let Json(request) = payload
+        .map_err(invalid_json)?;
+    state.auth.change_password(&session_token, request)
+        .await
+        .map_err(service_error)?;
+
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /**
@@ -306,6 +371,7 @@ fn service_error(error: AuthServiceError) -> ApiError {
         AuthServiceError::UsernameTaken => ApiError::username_taken(),
         AuthServiceError::EmailTaken => ApiError::email_taken(),
         AuthServiceError::InvalidCredentials => ApiError::invalid_credentials(),
+        AuthServiceError::InvalidCurrentPassword => ApiError::invalid_current_password(),
         AuthServiceError::Unauthenticated => ApiError::unauthenticated(),
         AuthServiceError::Internal => ApiError::internal(),
     }

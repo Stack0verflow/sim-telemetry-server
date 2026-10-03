@@ -6,8 +6,11 @@ use uuid::Uuid;
 use crate::security;
 
 use super::{
-    models::{AuthenticatedUser, LoginRequest, NewSession, NewUser, PublicUser, SignupRequest},
-    repository::{self, InsertUserError},
+    models::{
+        AuthenticatedUser, ChangePasswordRequest, ChangeProfileRequest, LoginRequest, NewSession,
+        NewUser, PublicUser, SignupRequest,
+    },
+    repository::{self, InsertUserError, UpdateProfileError},
 };
 
 /// The lifetime of a session (from login time to expiration) in days.
@@ -27,6 +30,7 @@ pub struct AuthService {
  * * `UsernameTaken` - Indicates that the username is already taken.
  * * `EmailTaken` - Indicates that the email is already taken.
  * * `InvalidCredentials` - Indicates that the provided credentials are invalid.
+ * * `InvalidCurrentPassword` - Indicates that the supplied current password is incorrect.
  * * `Unauthenticated` - Indicates that the user is not authenticated.
  * * `Internal` - Indicates an internal server error.
  */
@@ -38,6 +42,7 @@ pub enum AuthServiceError {
     UsernameTaken,
     EmailTaken,
     InvalidCredentials,
+    InvalidCurrentPassword,
     Unauthenticated,
     Internal,
 }
@@ -186,6 +191,85 @@ impl AuthService {
     }
 
     /**
+     * Updates the currently authenticated user's username and/or email address.
+     */
+    pub async fn change_profile(&self, session_token: &str, request: ChangeProfileRequest) -> Result<PublicUser, AuthServiceError> {
+        let token_hash = security::hash_session_token(session_token);
+        let user = repository::find_user_by_session(&self.db, &token_hash)
+            .await
+            .map_err(database_error)?
+            .ok_or(AuthServiceError::Unauthenticated)?;
+        let validated = validate_profile_change(request)?;
+
+        let updated_user = repository::update_profile(
+            &self.db,
+            user.id,
+            validated.username.as_deref(),
+            validated.email.as_deref(),
+        )
+            .await
+            .map_err(update_profile_error)?;
+
+        Ok(PublicUser::from(updated_user))
+    }
+
+    /**
+     * Updates the currently authenticated user's password and revokes their other sessions except the current one.
+     */
+    pub async fn change_password(&self, session_token: &str, request: ChangePasswordRequest) -> Result<(), AuthServiceError> {
+        let token_hash = security::hash_session_token(session_token);
+        let user = repository::find_user_by_session(&self.db, &token_hash)
+            .await
+            .map_err(database_error)?
+            .ok_or(AuthServiceError::Unauthenticated)?;
+
+        let current_password_valid =
+            security::verify_password(request.current_password.clone(), user.password_hash.clone())
+                .await
+                .map_err(|_| AuthServiceError::Internal)?;
+
+        if !current_password_valid {
+            return Err(AuthServiceError::InvalidCurrentPassword);
+        }
+
+        if request.new_password != request.password_confirmation {
+            return Err(validation(
+                "New password and confirmation password do not match",
+                "passwordConfirmation",
+            ));
+        }
+
+        validate_password(&request.new_password, "newPassword")?;
+
+        if request.new_password == request.current_password {
+            return Err(validation(
+                "New password must be different from the current password",
+                "newPassword",
+            ));
+        }
+
+        let password_hash = security::hash_password(request.new_password)
+            .await
+            .map_err(|_| AuthServiceError::Internal)?;
+        let mut transaction = self.db.begin()
+            .await
+            .map_err(database_error)?;
+
+        repository::update_password(&mut *transaction, user.id, &password_hash)
+            .await
+            .map_err(database_error)?;
+        repository::delete_other_sessions(&mut *transaction, user.id, &token_hash)
+            .await
+            .map_err(database_error)?;
+
+        transaction.commit()
+            .await
+            .map_err(database_error)?;
+
+        Ok(())
+    }
+
+    /**
      * Logs out the currently authenticated user by deleting their session.
      *
      * # Arguments
@@ -226,6 +310,14 @@ struct ValidatedSignup {
 }
 
 /**
+ * Represents a validated profile change request with optional username and email.
+ */
+struct ValidatedProfile {
+    username: Option<String>,
+    email: Option<String>,
+}
+
+/**
  * Validates a signup request.
  *
  * # Arguments
@@ -235,7 +327,63 @@ struct ValidatedSignup {
  * A `ValidatedSignup` if the request is valid, or an `AuthServiceError` if validation fails.
  */
 fn validate_signup(request: SignupRequest) -> Result<ValidatedSignup, AuthServiceError> {
-    let username = request.username.trim().to_string();
+    let username = validate_username(request.username)?;
+    let email = validate_email(request.email)?;
+
+    if request.password != request.password_confirmation {
+        return Err(validation(
+            "Password and confirmation password do not match",
+            "passwordConfirmation",
+        ));
+    }
+
+    validate_password(&request.password, "password")?;
+
+    Ok(ValidatedSignup {
+        username,
+        email,
+        password: request.password,
+    })
+}
+
+/**
+ * Validates a profile change request.
+ *
+ * # Arguments
+ * * `request` - The profile change request to validate.
+ *
+ * # Returns
+ * A `ValidatedProfile` if the request is valid, or an `AuthServiceError` if validation fails.
+ */
+fn validate_profile_change(request: ChangeProfileRequest) -> Result<ValidatedProfile, AuthServiceError> {
+    if request.username.is_none() && request.email.is_none() {
+        return Err(validation(
+            "At least one profile field must be provided",
+            "profile",
+        ));
+    }
+
+    let username = request.username
+        .map(validate_username)
+        .transpose()?;
+    let email = request.email
+        .map(validate_email)
+        .transpose()?;
+
+    Ok(ValidatedProfile { username, email })
+}
+
+/**
+ * Validates a username according to the defined rules.
+ *
+ * # Arguments
+ * * `username` - The username to validate.
+ *
+ * # Returns
+ * The validated username if it is valid, or an `AuthServiceError` if validation fails.
+ */
+fn validate_username(username: String) -> Result<String, AuthServiceError> {
+    let username = username.trim().to_string();
     let username_length = username.chars().count();
 
     if username_length < 5 {
@@ -251,7 +399,20 @@ fn validate_signup(request: SignupRequest) -> Result<ValidatedSignup, AuthServic
         ));
     }
 
-    let email = request.email.trim().to_lowercase();
+    Ok(username)
+}
+
+/**
+ * Validates an email address according to the defined rules.
+ *
+ * # Arguments
+ * * `email` - The email address to validate.
+ *
+ * # Returns
+ * The validated email address if it is valid, or an `AuthServiceError` if validation fails.
+ */
+fn validate_email(email: String) -> Result<String, AuthServiceError> {
+    let email = email.trim().to_lowercase();
 
     if email.len() > 254 || !EmailAddress::is_valid(&email) {
         return Err(validation(
@@ -260,20 +421,7 @@ fn validate_signup(request: SignupRequest) -> Result<ValidatedSignup, AuthServic
         ));
     }
 
-    if request.password != request.password_confirmation {
-        return Err(validation(
-            "Password and confirmation password do not match",
-            "passwordConfirmation",
-        ));
-    }
-
-    validate_password(&request.password)?;
-
-    Ok(ValidatedSignup {
-        username,
-        email,
-        password: request.password,
-    })
+    Ok(email)
 }
 
 /**
@@ -285,13 +433,13 @@ fn validate_signup(request: SignupRequest) -> Result<ValidatedSignup, AuthServic
  * # Returns
  * `Ok(())` if the password is valid, or an `AuthServiceError` if validation fails.
  */
-fn validate_password(password: &str) -> Result<(), AuthServiceError> {
+fn validate_password(password: &str, field: &'static str) -> Result<(), AuthServiceError> {
     let length = password.chars().count();
 
     if !(8..=128).contains(&length) {
         return Err(validation(
             "Password must be between 8 and 128 characters long",
-            "password",
+            field,
         ));
     }
 
@@ -311,7 +459,7 @@ fn validate_password(password: &str) -> Result<(), AuthServiceError> {
     if !(has_lowercase && has_uppercase && has_number && has_special) {
         return Err(validation(
             "Password must contain a lowercase letter, uppercase letter, number and special character",
-            "password",
+            field,
         ));
     }
 
@@ -356,6 +504,23 @@ fn insert_user_error(error: InsertUserError) -> AuthServiceError {
         InsertUserError::UsernameTaken => AuthServiceError::UsernameTaken,
         InsertUserError::EmailTaken => AuthServiceError::EmailTaken,
         InsertUserError::Database(error) => database_error(error),
+    }
+}
+
+/**
+ * Converts an `UpdateProfileError` into an `AuthServiceError`.
+ *
+ * # Arguments
+ * * `error` - The `UpdateProfileError` to convert.
+ *
+ * # Returns
+ * The corresponding `AuthServiceError`.
+ */
+fn update_profile_error(error: UpdateProfileError) -> AuthServiceError {
+    match error {
+        UpdateProfileError::UsernameTaken => AuthServiceError::UsernameTaken,
+        UpdateProfileError::EmailTaken => AuthServiceError::EmailTaken,
+        UpdateProfileError::Database(error) => database_error(error),
     }
 }
 

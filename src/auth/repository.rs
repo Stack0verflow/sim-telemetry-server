@@ -12,6 +12,15 @@ pub enum InsertUserError {
 }
 
 /**
+ * Errors that can occur when updating a user's profile.
+ */
+pub enum UpdateProfileError {
+    UsernameTaken,
+    EmailTaken,
+    Database(sqlx::Error),
+}
+
+/**
  * Inserts a new user into the database.
  *
  * # Arguments
@@ -66,6 +75,44 @@ pub async fn find_user_by_username(pool: &PgPool, username: &str) -> Result<Opti
         .await?;
 
     row.map(user_from_row).transpose()
+}
+
+/**
+ * Updates the supplied profile fields and returns the updated user.
+ * 
+ * # Arguments
+ * * `pool` - The database connection pool to use for the query.
+ * * `user_id` - The ID of the user whose profile is being updated.
+ * * `username` - The new username for the user, if provided.
+ * * `email` - The new email for the user, if provided.
+ *
+ * # Returns
+ * The updated `User`, or the error that occurred during the update.
+ */
+pub async fn update_profile(
+    pool: &PgPool,
+    user_id: uuid::Uuid,
+    username: Option<&str>,
+    email: Option<&str>,
+) -> Result<User, UpdateProfileError> {
+    let row = sqlx::query(
+        r#"
+        UPDATE users
+        SET username = COALESCE($2, username),
+            email = COALESCE($3, email),
+            updated_at = NOW()
+        WHERE id = $1
+        RETURNING id, username, email, password_hash, created_at, updated_at
+        "#,
+    )
+        .bind(user_id)
+        .bind(username)
+        .bind(email)
+        .fetch_one(pool)
+        .await
+        .map_err(map_update_profile_error)?;
+
+    user_from_row(row).map_err(UpdateProfileError::Database)
 }
 
 /**
@@ -145,6 +192,74 @@ pub async fn delete_session(pool: &PgPool, token_hash: &[u8]) -> Result<(), sqlx
 }
 
 /**
+ * Deletes all of a user's sessions except the currently active session.
+ *
+ * # Arguments
+ * * `executor` - The database executor to use for the query.
+ * * `user_id` - The ID of the user whose sessions are to be deleted.
+ * * `current_token_hash` - The session token hash of the currently active session.
+ *
+ * # Returns
+ * `Ok(())` if the other sessions were successfully deleted, or an error if the deletion failed.
+ */
+pub async fn delete_other_sessions<'e, E>(
+    executor: E,
+    user_id: uuid::Uuid,
+    current_token_hash: &[u8],
+) -> Result<(), sqlx::Error>
+where
+    E: Executor<'e, Database = Postgres>,
+{
+    sqlx::query(
+        r#"
+        DELETE FROM auth_sessions
+        WHERE user_id = $1 AND token_hash <> $2
+        "#,
+    )
+        .bind(user_id)
+        .bind(current_token_hash)
+        .execute(executor)
+        .await?;
+
+    Ok(())
+}
+
+/**
+ * Updates a user's password hash.
+ * 
+ * # Arguments
+ * * `executor` - The database executor to use for the query.
+ * * `user_id` - The ID of the user whose password is to be updated.
+ * * `password_hash` - The new password hash for the user.
+ *
+ * # Returns
+ * `Ok(())` if the password was successfully updated, or an error if the update failed.
+ */
+pub async fn update_password<'e, E>(
+    executor: E,
+    user_id: uuid::Uuid,
+    password_hash: &str,
+) -> Result<(), sqlx::Error>
+where
+    E: Executor<'e, Database = Postgres>,
+{
+    sqlx::query(
+        r#"
+        UPDATE users
+        SET password_hash = $2,
+            updated_at = NOW()
+        WHERE id = $1
+        "#,
+    )
+        .bind(user_id)
+        .bind(password_hash)
+        .execute(executor)
+        .await?;
+
+    Ok(())
+}
+
+/**
  * Deletes all expired sessions from the database.
  *
  * # Arguments
@@ -190,7 +305,7 @@ fn user_from_row(row: PgRow) -> Result<User, sqlx::Error> {
  * * `error` - The SQLx error to map.
  *
  * # Returns
- * The corresponding insert user error.
+ * The corresponding `InsertUserError`.
  */
 fn map_insert_user_error(error: sqlx::Error) -> InsertUserError {
     if let sqlx::Error::Database(database_error) = &error {
@@ -202,4 +317,25 @@ fn map_insert_user_error(error: sqlx::Error) -> InsertUserError {
     }
 
     InsertUserError::Database(error)
+}
+
+/**
+ * Maps a SQLx error to an `UpdateProfileError`.
+ *
+ * # Arguments
+ * * `error` - The SQLx error to map.
+ *
+ * # Returns
+ * The corresponding `UpdateProfileError`.
+ */
+fn map_update_profile_error(error: sqlx::Error) -> UpdateProfileError {
+    if let sqlx::Error::Database(database_error) = &error {
+        match database_error.constraint() {
+            Some("users_username_lower_uidx") => return UpdateProfileError::UsernameTaken,
+            Some("users_email_lower_uidx") => return UpdateProfileError::EmailTaken,
+            _ => {}
+        }
+    }
+
+    UpdateProfileError::Database(error)
 }
