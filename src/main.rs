@@ -1,8 +1,11 @@
 mod auth;
 mod config;
 mod error;
+mod models;
+mod repositories;
 mod routes;
 mod security;
+mod services;
 mod state;
 mod structs;
 
@@ -13,6 +16,7 @@ use tower_http::{cors::CorsLayer, trace::TraceLayer};
 use tracing_subscriber::EnvFilter;
 
 use auth::AuthService;
+use services::common_data::CommonDataService;
 use state::AppState;
 use structs::Config;
 
@@ -54,7 +58,8 @@ async fn main() -> Result<()> {
     // Initialize the application state
     let state = AppState {
         db: db.clone(),
-        auth: AuthService::new(db, dummy_password_hash),
+        auth: AuthService::new(db.clone(), dummy_password_hash),
+        common_data: CommonDataService::new(db),
         frontend_origin: config.frontend_origin.clone(),
         auth_cookie_secure: config.auth_cookie_secure,
     };
