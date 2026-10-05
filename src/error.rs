@@ -137,6 +137,30 @@ impl ApiError {
     }
 
     /**
+     * Creates a new API error indicating that the requested user does not exist.
+     */
+    pub fn user_not_found() -> Self {
+        Self {
+            status: StatusCode::NOT_FOUND,
+            code: "USER_NOT_FOUND",
+            message: "User not found".to_string(),
+            field: None,
+        }
+    }
+
+    /**
+     * Creates a new API error indicating that the requested setup does not exist.
+     */
+    pub fn setup_not_found() -> Self {
+        Self {
+            status: StatusCode::NOT_FOUND,
+            code: "SETUP_NOT_FOUND",
+            message: "Setup not found".to_string(),
+            field: None,
+        }
+    }
+
+    /**
      * Creates a new API error indicating that the request origin is not allowed.
      */
     pub fn origin_not_allowed() -> Self {

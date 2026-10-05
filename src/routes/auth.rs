@@ -242,7 +242,7 @@ fn validate_origin(state: &AppState, headers: &HeaderMap) -> Result<(), ApiError
  * # Returns
  * An `Option<String>` containing the session token if present.
  */
-fn session_token(headers: &HeaderMap) -> Option<String> {
+pub(super) fn session_token(headers: &HeaderMap) -> Option<String> {
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -365,7 +365,7 @@ fn invalid_json(rejection: JsonRejection) -> ApiError {
  * # Returns
  * An `ApiError` representing the corresponding service error.
  */
-fn service_error(error: AuthServiceError) -> ApiError {
+pub(super) fn service_error(error: AuthServiceError) -> ApiError {
     match error {
         AuthServiceError::Validation { message, field } => ApiError::validation(message, field),
         AuthServiceError::UsernameTaken => ApiError::username_taken(),

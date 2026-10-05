@@ -20,6 +20,8 @@ use services::common_data::CommonDataService;
 use state::AppState;
 use structs::Config;
 
+use crate::services::setup::SetupService;
+
 #[tokio::main]
 async fn main() -> Result<()> {
     // Initialize environment variables from the `.env` file
@@ -59,7 +61,8 @@ async fn main() -> Result<()> {
     let state = AppState {
         db: db.clone(),
         auth: AuthService::new(db.clone(), dummy_password_hash),
-        common_data: CommonDataService::new(db),
+        common_data: CommonDataService::new(db.clone()),
+        setup: SetupService::new(db),
         frontend_origin: config.frontend_origin.clone(),
         auth_cookie_secure: config.auth_cookie_secure,
     };
