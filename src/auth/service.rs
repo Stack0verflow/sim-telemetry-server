@@ -1,9 +1,10 @@
+use axum::http::{HeaderMap, header};
 use chrono::{Duration, Utc};
 use email_address::EmailAddress;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::security;
+use crate::{error::ApiError, security, state::AppState};
 
 use super::{
     models::{
@@ -296,6 +297,28 @@ impl AuthService {
     async fn cleanup_expired_sessions(&self) {
         if let Err(error) = repository::delete_expired_sessions(&self.db).await {
             tracing::warn!(?error, "Could not clean up expired authentication sessions");
+        }
+    }
+
+    /**
+     * Validates the origin of the request against the allowed frontend origin.
+     *
+     * # Arguments
+     * * `state` - The application state containing the allowed frontend origin.
+     * * `headers` - The HTTP headers of the incoming request.
+     *
+     * # Returns
+     * `Ok(())` if the origin is allowed, or an `ApiError` if the origin is not allowed.
+     */
+    pub fn validate_origin(state: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
+        let origin = headers
+            .get(header::ORIGIN)
+            .and_then(|value| value.to_str().ok());
+
+        if origin == Some(state.frontend_origin.as_str()) {
+            Ok(())
+        } else {
+            Err(ApiError::origin_not_allowed())
         }
     }
 }

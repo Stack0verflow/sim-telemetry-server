@@ -8,14 +8,11 @@ use axum::{
 
 use crate::{
     auth::{
-        AuthServiceError,
-        models::{
+        AuthService, AuthServiceError, models::{
             AuthResponse, ChangePasswordRequest, ChangeProfileRequest, LoginRequest, PublicUser,
             SignupRequest,
         },
-    },
-    error::ApiError,
-    state::AppState,
+    }, error::ApiError, state::AppState,
 };
 
 const SESSION_COOKIE_NAME: &str = "sim_session";
@@ -48,7 +45,7 @@ async fn signup(
     payload: Result<Json<SignupRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     // validate the origin of the request
-    validate_origin(&state, &headers)?;
+    AuthService::validate_origin(&state, &headers)?;
 
     let Json(request) = payload
         .map_err(invalid_json)?;
@@ -81,7 +78,7 @@ async fn login(
     payload: Result<Json<LoginRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     // validate the origin of the request
-    validate_origin(&state, &headers)?;
+    AuthService::validate_origin(&state, &headers)?;
 
     let Json(request) = payload
         .map_err(invalid_json)?;
@@ -130,7 +127,7 @@ async fn me(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Au
  */
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
     // validate the origin of the request
-    validate_origin(&state, &headers)?;
+    AuthService::validate_origin(&state, &headers)?;
 
     let session_token = session_token(&headers);
     state.auth.logout(session_token.as_deref())
@@ -169,7 +166,7 @@ async fn change_profile(
     payload: Result<Json<ChangeProfileRequest>, JsonRejection>,
 ) -> Result<Json<AuthResponse>, ApiError> {
     // validate the origin of the request
-    validate_origin(&state, &headers)?;
+    AuthService::validate_origin(&state, &headers)?;
 
     let session_token = session_token(&headers)
         .ok_or_else(ApiError::unauthenticated)?;
@@ -199,7 +196,7 @@ async fn change_password(
     payload: Result<Json<ChangePasswordRequest>, JsonRejection>,
 ) -> Result<StatusCode, ApiError> {
     // validate the origin of the request
-    validate_origin(&state, &headers)?;
+    AuthService::validate_origin(&state, &headers)?;
 
     let session_token = session_token(&headers)
         .ok_or_else(ApiError::unauthenticated)?;
@@ -212,27 +209,6 @@ async fn change_password(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/**
- * Validates the origin of the request against the allowed frontend origin.
- *
- * # Arguments
- * * `state` - The application state containing the allowed frontend origin.
- * * `headers` - The HTTP headers of the incoming request.
- *
- * # Returns
- * `Ok(())` if the origin is allowed, or an `ApiError` if the origin is not allowed.
- */
-fn validate_origin(state: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
-    let origin = headers
-        .get(header::ORIGIN)
-        .and_then(|value| value.to_str().ok());
-
-    if origin == Some(state.frontend_origin.as_str()) {
-        Ok(())
-    } else {
-        Err(ApiError::origin_not_allowed())
-    }
-}
 /**
  * Extracts the session token from the HTTP headers.
  *
