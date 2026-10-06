@@ -1,7 +1,13 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::{models::setup::SetupWithValues, repositories::setup};
+use crate::{
+    models::setup::{
+        SetupDeleteResponse, SetupDeleteResult, SetupManifest, SetupSyncResponse,
+        SetupUpsertRequest, SetupVisibilityResponse, SetupWithValues, SyncStatus,
+    },
+    repositories::setup,
+};
 
 #[derive(Clone)]
 pub struct SetupService {
@@ -115,6 +121,162 @@ impl SetupService {
             Ok(None) => Err(SetupServiceError::SetupNotFound),
             Err(error) => Err(database_error(error)),
         }
+    }
+
+    /**
+     * Retrieves synchronization manifests for every setup belonging to the given user.
+     *
+     * # Arguments
+     * * `user_id` - The ID of the user whose setup manifests should be retrieved.
+     *
+     * # Returns
+     * The user's setup manifests, or a `SetupServiceError` if the query fails.
+     */
+    pub async fn get_setup_manifests_by_user(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Vec<SetupManifest>, SetupServiceError> {
+        setup::get_setup_manifests_by_user(&self.db, user_id)
+            .await
+            .map_err(database_error)
+    }
+
+    /**
+     * Upserts multiple setups and their values for the given user.
+     *
+     * # Arguments
+     * * `requests` - The setups and values to synchronize.
+     * * `user_id` - The ID of the user who owns the setups.
+     *
+     * # Returns
+     * The synchronization result for each setup, or a `SetupServiceError` if the operation fails.
+     */
+    pub async fn sync_setups(
+        &self,
+        requests: Vec<SetupUpsertRequest>,
+        user_id: Uuid,
+    ) -> Result<SetupSyncResponse, SetupServiceError> {
+        setup::sync_setups(&self.db, requests, user_id)
+            .await
+            .map(|results| SetupSyncResponse { results })
+            .map_err(save_setup_error)
+    }
+
+    /**
+     * Upserts one setup and its values for the given user.
+     *
+     * # Arguments
+     * * `request` - The setup and values to save.
+     * * `user_id` - The ID of the user who owns the setup.
+     *
+     * # Returns
+     * The saved setup and its values, or a `SetupServiceError` if the operation fails.
+     */
+    pub async fn upsert_setup(
+        &self,
+        request: SetupUpsertRequest,
+        user_id: Uuid,
+    ) -> Result<SetupSyncResponse, SetupServiceError> {
+        setup::upsert_setup_with_values(&self.db, request, user_id)
+            .await
+            .map(|result| SetupSyncResponse { results: vec![result] })
+            .map_err(save_setup_error)
+    }
+
+    /**
+     * Toggles the visibility of a setup owned by the given user.
+     *
+     * # Arguments
+     * * `setup_id` - The ID of the setup whose visibility should be toggled.
+     * * `user_id` - The ID of the user who must own the setup.
+     * * `is_public` - The new visibility status to set for the setup.
+     *
+     * # Returns
+     * The updated visibility information, or a `SetupServiceError` if the setup does not exist,
+     * is not owned by the user, or the query fails.
+     */
+    pub async fn toggle_setup_visibility(
+        &self,
+        setup_id: Uuid,
+        user_id: Uuid,
+        is_public: bool,
+    ) -> Result<SetupVisibilityResponse, SetupServiceError> {
+        match setup::toggle_setup_visibility(&self.db, setup_id, user_id, is_public).await {
+            Ok(Some(response)) => Ok(response),
+            Ok(None) => Err(SetupServiceError::SetupNotFound),
+            Err(error) => Err(database_error(error)),
+        }
+    }
+
+    /**
+     * Deletes every setup belonging to the given user.
+     *
+     * # Arguments
+     * * `user_id` - The ID of the user whose setups should be deleted.
+     *
+     * # Returns
+     * The deletion result for every removed setup, or a `SetupServiceError` if the query fails.
+     */
+    pub async fn delete_own_setups(
+        &self,
+        user_id: Uuid,
+    ) -> Result<SetupDeleteResponse, SetupServiceError> {
+        setup::delete_setups_by_user(&self.db, user_id)
+            .await
+            .map(|setup_ids| SetupDeleteResponse {
+                results: setup_ids
+                    .into_iter()
+                    .map(|id| SetupDeleteResult {
+                        id,
+                        status: SyncStatus::Deleted,
+                    })
+                    .collect(),
+            })
+            .map_err(database_error)
+    }
+
+    /**
+     * Deletes one setup if it belongs to the given user.
+     *
+     * # Arguments
+     * * `setup_id` - The ID of the setup to delete.
+     * * `user_id` - The ID of the user who must own the setup.
+     *
+     * # Returns
+     * The deletion result, or a `SetupServiceError` if the setup is unavailable or the query fails.
+     */
+    pub async fn delete_single_setup(
+        &self,
+        setup_id: Uuid,
+        user_id: Uuid,
+    ) -> Result<SetupDeleteResponse, SetupServiceError> {
+        match setup::delete_setup_by_id(&self.db, setup_id, user_id).await {
+            Ok(Some(id)) => Ok(SetupDeleteResponse {
+                results: vec![SetupDeleteResult {
+                    id,
+                    status: SyncStatus::Deleted,
+                }],
+            }),
+            Ok(None) => Err(SetupServiceError::SetupNotFound),
+            Err(error) => Err(database_error(error)),
+        }
+    }
+
+}
+
+/**
+ * Converts a `SaveSetupError` into a `SetupServiceError`.
+ * 
+ * # Arguments
+ * * `error` - The setup save error to convert.
+ *
+ * # Returns
+ * The corresponding `SetupServiceError`.
+ */
+fn save_setup_error(error: setup::SaveSetupError) -> SetupServiceError {
+    match error {
+        setup::SaveSetupError::SetupNotOwned => SetupServiceError::SetupNotFound,
+        setup::SaveSetupError::Database(error) => database_error(error),
     }
 }
 
