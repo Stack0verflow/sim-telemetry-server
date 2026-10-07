@@ -1,6 +1,10 @@
 use sqlx::PgPool;
 
-use crate::{auth::AuthService, services::{common_data::CommonDataService, setup::SetupService}};
+use crate::{
+    auth::AuthService,
+    services::{common_data::CommonDataService, setup::SetupService},
+    structs::AuthCookieSameSite,
+};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -8,6 +12,7 @@ pub struct AppState {
     pub auth: AuthService,
     pub common_data: CommonDataService,
     pub setup: SetupService,
-    pub frontend_origin: String,
+    pub frontend_origins: Vec<String>,
     pub auth_cookie_secure: bool,
+    pub auth_cookie_same_site: AuthCookieSameSite,
 }

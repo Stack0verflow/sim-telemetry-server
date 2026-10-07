@@ -12,7 +12,7 @@ use crate::{
             AuthResponse, ChangePasswordRequest, ChangeProfileRequest, LoginRequest, PublicUser,
             SignupRequest,
         },
-    }, error::ApiError, state::AppState,
+    }, error::ApiError, state::AppState, structs::AuthCookieSameSite,
 };
 
 const SESSION_COOKIE_NAME: &str = "sim_session";
@@ -58,6 +58,7 @@ async fn signup(
         authenticated.user,
         &authenticated.session_token,
         state.auth_cookie_secure,
+        state.auth_cookie_same_site,
     )
 }
 
@@ -91,6 +92,7 @@ async fn login(
         authenticated.user,
         &authenticated.session_token,
         state.auth_cookie_secure,
+        state.auth_cookie_same_site,
     )
 }
 
@@ -134,7 +136,7 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<Res
         .await
         .map_err(service_error)?;
 
-    let cookie = clear_session_cookie(state.auth_cookie_secure);
+    let cookie = clear_session_cookie(state.auth_cookie_secure, state.auth_cookie_same_site);
     let cookie = HeaderValue::from_str(&cookie)
         .map_err(|e| {
             tracing::error!(?e, "Failed to construct the session clearing cookie");
@@ -238,6 +240,7 @@ pub(super) fn session_token(headers: &HeaderMap) -> Option<String> {
  * * `user` - The authenticated user's public information.
  * * `session_token` - The session token for the authenticated session.
  * * `secure` - A boolean indicating whether the cookie should be marked as secure.
+ * * `same_site` - The SameSite policy to apply to the cookie.
  * 
  * # Returns
  * A `Response` containing the authentication cookie and the authenticated user,
@@ -248,8 +251,9 @@ fn auth_response(
     user: PublicUser,
     session_token: &str,
     secure: bool,
+    same_site: AuthCookieSameSite,
 ) -> Result<Response, ApiError> {
-    let cookie = session_cookie(session_token, secure);
+    let cookie = session_cookie(session_token, secure, same_site);
     let cookie = HeaderValue::from_str(&cookie).map_err(|e| {
         tracing::error!(?e, "Failed to construct the session cookie");
         ApiError::internal()
@@ -269,18 +273,20 @@ fn auth_response(
  * # Arguments
  * * `token` - The session token to include in the cookie.
  * * `secure` - A boolean indicating whether the cookie should be marked as secure.
+ * * `same_site` - The SameSite policy to apply to the cookie.
  * 
  * # Returns
  * A `String` representing the value of the session cookie.
  */
-fn session_cookie(token: &str, secure: bool) -> String {
+fn session_cookie(token: &str, secure: bool, same_site: AuthCookieSameSite) -> String {
     // Sets the session cookie with the specified token and attributes:
     // - HttpOnly: The cookie is inaccessible to JavaScript.
-    // - SameSite=Lax: The cookie is restricted to same-site requests.
+    // - SameSite: The configured cross-site policy.
     // - Path=/ : The cookie is valid for the entire site.
     // - Max-Age: The cookie's lifetime in seconds.
     format!(
-        "{SESSION_COOKIE_NAME}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SESSION_MAX_AGE_SECONDS}{}",
+        "{SESSION_COOKIE_NAME}={token}; HttpOnly; SameSite={}; Path=/; Max-Age={SESSION_MAX_AGE_SECONDS}{}",
+        same_site.as_str(),
         secure_attribute(secure)
     )
 }
@@ -290,18 +296,20 @@ fn session_cookie(token: &str, secure: bool) -> String {
  * 
  * # Arguments
  * * `secure` - A boolean indicating whether the cookie should be marked as secure.
+ * * `same_site` - The SameSite policy used when the cookie was created.
  * 
  * # Returns
  * A `String` representing the value of the session cookie for clearing the session.
  */
-fn clear_session_cookie(secure: bool) -> String {
+fn clear_session_cookie(secure: bool, same_site: AuthCookieSameSite) -> String {
     // Sets the session cookie for clearing the session with the specified attributes:
     // - HttpOnly: The cookie is inaccessible to JavaScript.
-    // - SameSite=Lax: The cookie is restricted to same-site requests.
+    // - SameSite: The same configured policy used when setting the cookie.
     // - Path=/ : The cookie is valid for the entire site.
     // - Max-Age=0: The cookie is immediately expired, effectively clearing it.
     format!(
-        "{SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0{}",
+        "{SESSION_COOKIE_NAME}=; HttpOnly; SameSite={}; Path=/; Max-Age=0{}",
+        same_site.as_str(),
         secure_attribute(secure)
     )
 }
@@ -350,5 +358,35 @@ pub(super) fn service_error(error: AuthServiceError) -> ApiError {
         AuthServiceError::InvalidCurrentPassword => ApiError::invalid_current_password(),
         AuthServiceError::Unauthenticated => ApiError::unauthenticated(),
         AuthServiceError::Internal => ApiError::internal(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{clear_session_cookie, session_cookie};
+    use crate::structs::AuthCookieSameSite;
+
+    #[test]
+    fn creates_a_lax_cookie_for_local_development() {
+        assert_eq!(
+            session_cookie("token", false, AuthCookieSameSite::Lax),
+            "sim_session=token; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000"
+        );
+    }
+
+    #[test]
+    fn creates_a_secure_cross_site_cookie_for_the_desktop_app() {
+        assert_eq!(
+            session_cookie("token", true, AuthCookieSameSite::None),
+            "sim_session=token; HttpOnly; SameSite=None; Path=/; Max-Age=2592000; Secure"
+        );
+    }
+
+    #[test]
+    fn clears_a_cookie_with_the_configured_attributes() {
+        assert_eq!(
+            clear_session_cookie(true, AuthCookieSameSite::None),
+            "sim_session=; HttpOnly; SameSite=None; Path=/; Max-Age=0; Secure"
+        );
     }
 }

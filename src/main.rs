@@ -63,17 +63,22 @@ async fn main() -> Result<()> {
         auth: AuthService::new(db.clone(), dummy_password_hash),
         common_data: CommonDataService::new(db.clone()),
         setup: SetupService::new(db),
-        frontend_origin: config.frontend_origin.clone(),
+        frontend_origins: config.frontend_origins.clone(),
         auth_cookie_secure: config.auth_cookie_secure,
+        auth_cookie_same_site: config.auth_cookie_same_site,
     };
 
     // Configure CORS for the application
+    let allowed_origins = config.frontend_origins
+        .iter()
+        .map(|origin| {
+            origin.parse::<HeaderValue>().unwrap_or_else(|_| {
+                panic!("Invalid origin in FRONTEND_ORIGINS: {origin}")
+            })
+        })
+        .collect::<Vec<_>>();
     let cors = CorsLayer::new()
-        .allow_origin(
-            config.frontend_origin
-                .parse::<HeaderValue>()
-                .unwrap()
-        )
+        .allow_origin(allowed_origins)
         .allow_methods([
             Method::GET,
             Method::POST,

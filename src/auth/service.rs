@@ -301,10 +301,10 @@ impl AuthService {
     }
 
     /**
-     * Validates the origin of the request against the allowed frontend origin.
+     * Validates the origin of the request against the allowed frontend origins.
      *
      * # Arguments
-     * * `state` - The application state containing the allowed frontend origin.
+     * * `state` - The application state containing the allowed frontend origins.
      * * `headers` - The HTTP headers of the incoming request.
      *
      * # Returns
@@ -315,7 +315,11 @@ impl AuthService {
             .get(header::ORIGIN)
             .and_then(|value| value.to_str().ok());
 
-        if origin == Some(state.frontend_origin.as_str()) {
+        if origin.is_some_and(|origin| {
+            state.frontend_origins
+                .iter()
+                .any(|allowed_origin| allowed_origin == origin)
+        }) {
             Ok(())
         } else {
             Err(ApiError::origin_not_allowed())
