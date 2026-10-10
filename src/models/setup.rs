@@ -31,6 +31,16 @@ pub struct Setup {
 
 #[derive(Clone, Debug, FromRow, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SetupWithUsername {
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    pub setup: Setup,
+
+    pub username: String,
+}
+
+#[derive(Clone, Debug, FromRow, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SetupValue {
     pub setup_id: Uuid,
     pub category: String,
@@ -54,7 +64,8 @@ pub struct SetupValueWithoutId {
 #[serde(rename_all = "camelCase")]
 pub struct SetupWithValues {
     #[serde(flatten)]
-    pub setup: Setup,
+    pub setup: SetupWithUsername,
+
     pub values: Vec<SetupValueWithoutId>,
 }
 

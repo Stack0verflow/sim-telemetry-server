@@ -113,7 +113,8 @@ impl SetupService {
     ) -> Result<SetupWithValues, SetupServiceError> {
         match setup::get_setup_by_id(&self.db, setup_id).await {
             Ok(Some(setup))
-                if setup.setup.is_public || current_user_id == Some(setup.setup.user_id) =>
+                if setup.setup.setup.is_public
+                    || current_user_id == Some(setup.setup.setup.user_id) =>
             {
                 Ok(setup)
             }

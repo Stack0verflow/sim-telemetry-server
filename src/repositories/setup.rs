@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::models::setup::{
     Setup, SetupManifest, SetupSyncResult, SetupUpsertRequest, SetupValue, SetupValueRequest,
-    SetupValueWithoutId, SetupVisibilityResponse, SetupWithValues, SyncStatus,
+    SetupValueWithoutId, SetupVisibilityResponse, SetupWithUsername, SetupWithValues, SyncStatus,
 };
 
 /**
@@ -38,23 +38,25 @@ impl From<sqlx::Error> for SaveSetupError {
  * All setups with their associated values, or the database error that occurred.
  */
 pub async fn get_all_setups(pool: &PgPool) -> Result<Vec<SetupWithValues>, sqlx::Error> {
-    let setups = sqlx::query_as::<_, Setup>(
+    let setups = sqlx::query_as::<_, SetupWithUsername>(
         r#"
         SELECT
-            id,
-            name,
-            user_id,
-            game_id,
-            track_id,
-            car_id,
-            conditions,
-            source_path,
-            values_hash,
-            created_at,
-            last_updated_at,
-            is_public
+            setups.id,
+            setups.name,
+            setups.user_id,
+            setups.game_id,
+            setups.track_id,
+            setups.car_id,
+            setups.conditions,
+            setups.source_path,
+            setups.values_hash,
+            setups.created_at,
+            setups.last_updated_at,
+            setups.is_public,
+            users.username
         FROM setups
-        ORDER BY last_updated_at DESC, id
+        INNER JOIN users ON users.id = setups.user_id
+        ORDER BY setups.last_updated_at DESC, setups.id
         "#,
     )
         .fetch_all(pool)
@@ -74,24 +76,26 @@ pub async fn get_all_setups(pool: &PgPool) -> Result<Vec<SetupWithValues>, sqlx:
  * All public setups with their associated values, or the database error that occurred.
  */
 pub async fn get_all_public_setups(pool: &PgPool) -> Result<Vec<SetupWithValues>, sqlx::Error> {
-    let setups = sqlx::query_as::<_, Setup>(
+    let setups = sqlx::query_as::<_, SetupWithUsername>(
         r#"
         SELECT
-            id,
-            name,
-            user_id,
-            game_id,
-            track_id,
-            car_id,
-            conditions,
-            source_path,
-            values_hash,
-            created_at,
-            last_updated_at,
-            is_public
+            setups.id,
+            setups.name,
+            setups.user_id,
+            setups.game_id,
+            setups.track_id,
+            setups.car_id,
+            setups.conditions,
+            setups.source_path,
+            setups.values_hash,
+            setups.created_at,
+            setups.last_updated_at,
+            setups.is_public,
+            users.username
         FROM setups
-        WHERE is_public = TRUE
-        ORDER BY last_updated_at DESC, id
+        INNER JOIN users ON users.id = setups.user_id
+        WHERE setups.is_public = TRUE
+        ORDER BY setups.last_updated_at DESC, setups.id
         "#,
     )
         .fetch_all(pool)
@@ -119,24 +123,26 @@ pub async fn get_all_setups_by_user(
         return Ok(None);
     }
 
-    let setups = sqlx::query_as::<_, Setup>(
+    let setups = sqlx::query_as::<_, SetupWithUsername>(
         r#"
         SELECT
-            id,
-            name,
-            user_id,
-            game_id,
-            track_id,
-            car_id,
-            conditions,
-            source_path,
-            values_hash,
-            created_at,
-            last_updated_at,
-            is_public
+            setups.id,
+            setups.name,
+            setups.user_id,
+            setups.game_id,
+            setups.track_id,
+            setups.car_id,
+            setups.conditions,
+            setups.source_path,
+            setups.values_hash,
+            setups.created_at,
+            setups.last_updated_at,
+            setups.is_public,
+            users.username
         FROM setups
-        WHERE user_id = $1
-        ORDER BY last_updated_at DESC, id
+        INNER JOIN users ON users.id = setups.user_id
+        WHERE setups.user_id = $1
+        ORDER BY setups.last_updated_at DESC, setups.id
         "#,
     )
         .bind(user_id)
@@ -167,24 +173,26 @@ pub async fn get_all_public_setups_by_user(
         return Ok(None);
     }
 
-    let setups = sqlx::query_as::<_, Setup>(
+    let setups = sqlx::query_as::<_, SetupWithUsername>(
         r#"
         SELECT
-            id,
-            name,
-            user_id,
-            game_id,
-            track_id,
-            car_id,
-            conditions,
-            source_path,
-            values_hash,
-            created_at,
-            last_updated_at,
-            is_public
+            setups.id,
+            setups.name,
+            setups.user_id,
+            setups.game_id,
+            setups.track_id,
+            setups.car_id,
+            setups.conditions,
+            setups.source_path,
+            setups.values_hash,
+            setups.created_at,
+            setups.last_updated_at,
+            setups.is_public,
+            users.username
         FROM setups
-        WHERE user_id = $1 AND is_public = TRUE
-        ORDER BY last_updated_at DESC, id
+        INNER JOIN users ON users.id = setups.user_id
+        WHERE setups.user_id = $1 AND setups.is_public = TRUE
+        ORDER BY setups.last_updated_at DESC, setups.id
         "#,
     )
         .bind(user_id)
@@ -246,23 +254,25 @@ pub async fn get_setup_by_id(
     pool: &PgPool,
     setup_id: Uuid,
 ) -> Result<Option<SetupWithValues>, sqlx::Error> {
-    let setup = sqlx::query_as::<_, Setup>(
+    let setup = sqlx::query_as::<_, SetupWithUsername>(
         r#"
         SELECT
-            id,
-            name,
-            user_id,
-            game_id,
-            track_id,
-            car_id,
-            conditions,
-            source_path,
-            values_hash,
-            created_at,
-            last_updated_at,
-            is_public
+            setups.id,
+            setups.name,
+            setups.user_id,
+            setups.game_id,
+            setups.track_id,
+            setups.car_id,
+            setups.conditions,
+            setups.source_path,
+            setups.values_hash,
+            setups.created_at,
+            setups.last_updated_at,
+            setups.is_public,
+            users.username
         FROM setups
-        WHERE id = $1
+        INNER JOIN users ON users.id = setups.user_id
+        WHERE setups.id = $1
         "#,
     )
         .bind(setup_id)
@@ -711,7 +721,7 @@ async fn is_user_exists(pool: &PgPool, user_id: Uuid) -> bool {
 }
 
 /**
- * Loads and attaches values for the supplied vector of `Setup` instances.
+ * Loads and attaches values for the supplied vector of `SetupWithUsername` instances.
  *
  * # Arguments
  * * `pool` - The database connection pool to use for the queries.
@@ -722,13 +732,13 @@ async fn is_user_exists(pool: &PgPool, user_id: Uuid) -> bool {
  */
 async fn attach_values(
     pool: &PgPool,
-    setups: Vec<Setup>,
+    setups: Vec<SetupWithUsername>,
 ) -> Result<Vec<SetupWithValues>, sqlx::Error> {
     if setups.is_empty() {
         return Ok(Vec::new());
     }
 
-    let setup_ids: Vec<Uuid> = setups.iter().map(|setup| setup.id).collect();
+    let setup_ids: Vec<Uuid> = setups.iter().map(|setup| setup.setup.id).collect();
     let values = sqlx::query_as::<_, SetupValue>(
         r#"
         SELECT setup_id, category, key, value, additional_value, unit
@@ -758,7 +768,7 @@ async fn attach_values(
     Ok(setups
         .into_iter()
         .map(|setup| {
-            let values = values_by_setup.remove(&setup.id).unwrap_or_default();
+            let values = values_by_setup.remove(&setup.setup.id).unwrap_or_default();
             SetupWithValues { setup, values }
         })
         .collect())
