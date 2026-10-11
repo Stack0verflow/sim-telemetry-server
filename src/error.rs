@@ -161,6 +161,18 @@ impl ApiError {
     }
 
     /**
+     * Creates a new API error indicating that the requested favorite setup does not exist.
+    */
+    pub fn setup_favorite_not_found() -> Self {
+        Self {
+            status: StatusCode::NOT_FOUND,
+            code: "SETUP_FAVORITE_NOT_FOUND",
+            message: "Favorite setup not found".to_string(),
+            field: None,
+        }
+    }
+
+    /**
      * Creates a new API error indicating that the request origin is not allowed.
      */
     pub fn origin_not_allowed() -> Self {

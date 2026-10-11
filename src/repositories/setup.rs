@@ -3,8 +3,7 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::models::setup::{
-    Setup, SetupManifest, SetupSyncResult, SetupUpsertRequest, SetupValue, SetupValueRequest,
-    SetupValueWithoutId, SetupVisibilityResponse, SetupWithUsername, SetupWithValues, SyncStatus,
+    Setup, SetupFavoriteResponse, SetupManifest, SetupSyncResult, SetupUpsertRequest, SetupValue, SetupValueRequest, SetupValueWithoutId, SetupVisibilityResponse, SetupWithUsername, SetupWithValues, SyncStatus,
 };
 
 /**
@@ -241,6 +240,56 @@ pub async fn get_setup_manifests_by_user(
 }
 
 /**
+ * Retrieves all favorite setups and their values belonging to a given user.
+ *
+ * # Arguments
+ * * `pool` - The database connection pool to use for the query.
+ * * `user_id` - The ID of the user whose favorite setups should be retrieved.
+ *
+ * # Returns
+ * The user's favorite setups with their associated values if the user exists,
+ * or the database error that occurred.
+ */
+pub async fn get_all_favorite_setups_by_user(
+    pool: &PgPool,
+    user_id: Uuid,
+) -> Result<Vec<SetupWithValues>, sqlx::Error> {
+    let setups = sqlx::query_as::<_, SetupWithUsername>(
+        r#"
+        SELECT
+            setups.id,
+            setups.name,
+            setups.user_id,
+            setups.game_id,
+            setups.track_id,
+            setups.car_id,
+            setups.conditions,
+            setups.source_path,
+            setups.values_hash,
+            setups.created_at,
+            setups.last_updated_at,
+            setups.is_public,
+            users.username
+        FROM setups
+        INNER JOIN users ON users.id = setups.user_id
+        INNER JOIN setup_favorites ON setup_favorites.setup_id = setups.id
+        WHERE setup_favorites.user_id = $1
+        AND (
+            setups.is_public = TRUE
+            OR setups.user_id = $1
+        )
+        ORDER BY setup_favorites.created_at DESC, setups.last_updated_at DESC, setups.id
+        "#,
+    )
+        .bind(user_id)
+        .fetch_all(pool)
+        .await?;
+
+    attach_values(pool, setups)
+        .await
+}
+
+/**
  * Retrieves a setup and its values by ID.
  *
  * # Arguments
@@ -322,6 +371,74 @@ pub async fn toggle_setup_visibility(
         .bind(setup_id)
         .bind(user_id)
         .bind(is_public)
+        .fetch_optional(pool)
+        .await
+}
+
+/**
+ * Marks a setup as favorite for the given user.
+ *
+ * # Arguments
+ * * `pool` - The database connection pool to use for the query.
+ * * `setup_id` - The ID of the setup to be marked as favorite.
+ * * `user_id` - The ID of the user who is marking the setup as favorite.
+ *
+ * # Returns
+ * The favorite setup information if the operation was successful,
+ * or the database error that occurred.
+ */
+pub async fn favorite_setup(
+    pool: &PgPool,
+    setup_id: Uuid,
+    user_id: Uuid,
+) -> Result<Option<SetupFavoriteResponse>, sqlx::Error> {
+    sqlx::query_as::<_, SetupFavoriteResponse>(
+        r#"
+        INSERT INTO setup_favorites (setup_id, user_id, created_at)
+        SELECT setups.id, $2, NOW()
+        FROM setups
+        WHERE setups.id = $1
+        AND (
+            setups.is_public = TRUE
+            OR setups.user_id = $2
+        )
+        ON CONFLICT (setup_id, user_id) DO UPDATE
+        SET created_at = setup_favorites.created_at
+        RETURNING setup_id AS id, TRUE AS is_favorite, created_at
+        "#,
+    )
+        .bind(setup_id)
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+}
+
+/**
+ * Deletes a setup from the user's favorites.
+ *
+ * # Arguments
+ * * `pool` - The database connection pool to use for the query.
+ * * `setup_id` - The ID of the setup to be removed from favorites.
+ * * `user_id` - The ID of the user who is removing the setup from favorites.
+ *
+ * # Returns
+ * The favorite setup information if the operation was successful,
+ * or the database error that occurred.
+ */
+pub async fn unfavorite_setup(
+    pool: &PgPool,
+    setup_id: Uuid,
+    user_id: Uuid,
+) -> Result<Option<SetupFavoriteResponse>, sqlx::Error> {
+    sqlx::query_as::<_, SetupFavoriteResponse>(
+        r#"
+        DELETE FROM setup_favorites
+        WHERE setup_id = $1 AND user_id = $2
+        RETURNING setup_id AS id, FALSE AS is_favorite, created_at
+        "#,
+    )
+        .bind(setup_id)
+        .bind(user_id)
         .fetch_optional(pool)
         .await
 }

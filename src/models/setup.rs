@@ -137,6 +137,14 @@ pub struct SetupVisibilityResponse {
     pub last_updated_at: DateTime<Utc>,
 }
 
+#[derive(Clone, Debug, FromRow, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupFavoriteResponse {
+    pub id: Uuid,
+    pub is_favorite: bool,
+    pub created_at: DateTime<Utc>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct SetupDeleteResult {
     pub id: Uuid,

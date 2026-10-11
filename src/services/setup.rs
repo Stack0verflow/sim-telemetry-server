@@ -3,10 +3,8 @@ use uuid::Uuid;
 
 use crate::{
     models::setup::{
-        SetupDeleteResponse, SetupDeleteResult, SetupManifest, SetupSyncResponse,
-        SetupUpsertRequest, SetupVisibilityResponse, SetupWithValues, SyncStatus,
-    },
-    repositories::setup,
+        SetupDeleteResponse, SetupDeleteResult, SetupFavoriteResponse, SetupManifest, SetupSyncResponse, SetupUpsertRequest, SetupVisibilityResponse, SetupWithValues, SyncStatus,
+    }, repositories::setup,
 };
 
 #[derive(Clone)]
@@ -20,11 +18,13 @@ pub struct SetupService {
  * # Variants:
  * * `UserNotFound`: The requested user does not exist.
  * * `SetupNotFound`: The requested setup does not exist.
+ * * `SetupFavoriteNotFound`: The requested favorite setup does not exist.
  * * `Internal`: An internal error occurred within the service.
  */
 pub enum SetupServiceError {
     UserNotFound,
     SetupNotFound,
+    SetupFavoriteNotFound,
     Internal,
 }
 
@@ -93,6 +93,24 @@ impl SetupService {
             Ok(None) => Err(SetupServiceError::UserNotFound),
             Err(error) => Err(database_error(error)),
         }
+    }
+
+    /**
+     * Retrieves all favorite setups belonging to the given user.
+     *
+     * # Arguments
+     * * `user_id` - The ID of the user whose favorite setups should be retrieved.
+     *
+     * # Returns
+     * The user's favorite setups with their associated values, or a `SetupServiceError` if the query fails.
+     */
+    pub async fn get_all_favorite_setups_by_user(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Vec<SetupWithValues>, SetupServiceError> {
+        setup::get_all_favorite_setups_by_user(&self.db, user_id)
+            .await
+            .map_err(database_error)
     }
 
     /**
@@ -189,7 +207,7 @@ impl SetupService {
      *
      * # Arguments
      * * `setup_id` - The ID of the setup whose visibility should be toggled.
-     * * `user_id` - The ID of the user who must own the setup.
+     * * `user_id` - The ID of the user who owns the setup.
      * * `is_public` - The new visibility status to set for the setup.
      *
      * # Returns
@@ -205,6 +223,52 @@ impl SetupService {
         match setup::toggle_setup_visibility(&self.db, setup_id, user_id, is_public).await {
             Ok(Some(response)) => Ok(response),
             Ok(None) => Err(SetupServiceError::SetupNotFound),
+            Err(error) => Err(database_error(error)),
+        }
+    }
+
+    /**
+     * Marks a setup as a favorite for the given user.
+     *
+     * # Arguments
+     * * `setup_id` - The ID of the setup to be favorited.
+     * * `user_id` - The ID of the user who owns the setup.
+     *
+     * # Returns
+     * The favorite status and update timestamp, or a `SetupServiceError` if the setup does not exist
+     * or the query fails.
+     */
+    pub async fn favorite_setup(
+        &self,
+        setup_id: Uuid,
+        user_id: Uuid,
+    ) -> Result<SetupFavoriteResponse, SetupServiceError> {
+        match setup::favorite_setup(&self.db, setup_id, user_id).await {
+            Ok(Some(response)) => Ok(response),
+            Ok(None) => Err(SetupServiceError::SetupNotFound),
+            Err(error) => Err(database_error(error)),
+        }
+    }
+
+    /**
+     * Removes a setup from the favorites of the given user.
+     *
+     * # Arguments
+     * * `setup_id` - The ID of the setup to be unfavorited.
+     * * `user_id` - The ID of the user who owns the setup.
+     *
+     * # Returns
+     * The favorite status and update timestamp, or a `SetupServiceError` if the setup does not exist
+     * or the query fails.
+     */
+    pub async fn unfavorite_setup(
+        &self,
+        setup_id: Uuid,
+        user_id: Uuid,
+    ) -> Result<SetupFavoriteResponse, SetupServiceError> {
+        match setup::unfavorite_setup(&self.db, setup_id, user_id).await {
+            Ok(Some(response)) => Ok(response),
+            Ok(None) => Err(SetupServiceError::SetupFavoriteNotFound),
             Err(error) => Err(database_error(error)),
         }
     }
@@ -241,7 +305,7 @@ impl SetupService {
      *
      * # Arguments
      * * `setup_id` - The ID of the setup to delete.
-     * * `user_id` - The ID of the user who must own the setup.
+     * * `user_id` - The ID of the user who owns the setup.
      *
      * # Returns
      * The deletion result, or a `SetupServiceError` if the setup is unavailable or the query fails.
