@@ -3,14 +3,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::prelude::FromRow;
 use uuid::Uuid;
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum SyncStatus {
-    Created,
-    Updated,
-    Unchanged,
-    Deleted,
-}
+pub use super::sync::SyncStatus;
 
 #[derive(Clone, Debug, FromRow, Serialize)]
 #[serde(rename_all = "camelCase")]
