@@ -112,13 +112,14 @@ pub async fn get_all_public_setups(pool: &PgPool) -> Result<Vec<SetupWithValues>
  * * `user_id` - The ID of the user whose setups should be retrieved.
  *
  * # Returns
- * The user's setups with their associated values if the user exists, or the database error that occurred.
+ * The user's setups with their associated values if the user exists, `None` if the user does not exist,
+ * or the database error that occurred.
  */
 pub async fn get_all_setups_by_user(
     pool: &PgPool,
     user_id: Uuid,
 ) -> Result<Option<Vec<SetupWithValues>>, sqlx::Error> {
-    if !is_user_exists(pool, user_id).await {
+    if !is_user_exists(pool, user_id).await? {
         return Ok(None);
     }
 
@@ -161,14 +162,14 @@ pub async fn get_all_setups_by_user(
  * * `user_id` - The ID of the user whose public setups should be retrieved.
  *
  * # Returns
- * The user's public setups with their associated values if the user exists, or the database
- * error that occurred.
+ * The user's public setups with their associated values if the user exists, `None` if the user does not exist,
+ * or the database error that occurred.
  */
 pub async fn get_all_public_setups_by_user(
     pool: &PgPool,
     user_id: Uuid,
 ) -> Result<Option<Vec<SetupWithValues>>, sqlx::Error> {
-    if !is_user_exists(pool, user_id).await {
+    if !is_user_exists(pool, user_id).await? {
         return Ok(None);
     }
 
@@ -819,9 +820,9 @@ async fn replace_setup_values(
  * * `user_id` - The ID of the user to check for existence.
  *
  * # Returns
- * `true` if the user exists, `false` otherwise.
+ * `true` if the user exists, `false` otherwise, or the database error that occurred.
  */
-async fn is_user_exists(pool: &PgPool, user_id: Uuid) -> bool {
+async fn is_user_exists(pool: &PgPool, user_id: Uuid) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar::<_, bool>(
         r#"
         SELECT EXISTS(
@@ -834,7 +835,6 @@ async fn is_user_exists(pool: &PgPool, user_id: Uuid) -> bool {
         .bind(user_id)
         .fetch_one(pool)
         .await
-        .unwrap_or(false)
 }
 
 /**
