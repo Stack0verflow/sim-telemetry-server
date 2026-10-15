@@ -21,7 +21,7 @@ pub struct SessionService {
 
 /**
  * Errors that can occur within the `SessionService`.
- * 
+ *
  * # Variants
  * - `UserNotFound`: The specified user does not exist.
  * - `SessionNotFound`: The specified session does not exist.

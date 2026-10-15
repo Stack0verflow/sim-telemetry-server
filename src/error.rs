@@ -161,8 +161,20 @@ impl ApiError {
     }
 
     /**
+     * Creates a new API error indicating that the requested session does not exist or is unavailable.
+     */
+    pub fn session_not_found() -> Self {
+        Self {
+            status: StatusCode::NOT_FOUND,
+            code: "SESSION_NOT_FOUND",
+            message: "Session not found".to_string(),
+            field: None,
+        }
+    }
+
+    /**
      * Creates a new API error indicating that the requested favorite setup does not exist.
-    */
+     */
     pub fn setup_favorite_not_found() -> Self {
         Self {
             status: StatusCode::NOT_FOUND,

@@ -44,6 +44,7 @@ pub fn router() -> Router<AppState> {
  *
  * # Arguments
  * * `state` - The application state containing the setup service.
+ * * `headers` - The HTTP headers containing the optional session cookie.
  *
  * # Returns
  * A JSON response containing all setups with their associated values, or an `ApiError` if the query fails.
@@ -594,7 +595,9 @@ mod tests {
     use crate::{
         auth::AuthService,
         security,
-        services::{common_data::CommonDataService, setup::SetupService},
+        services::{
+            common_data::CommonDataService, session::SessionService, setup::SetupService,
+        },
         state::AppState,
         structs::AuthCookieSameSite,
     };
@@ -856,6 +859,7 @@ mod tests {
             db: pool.clone(),
             auth: AuthService::new(pool.clone(), "unused-test-password-hash".to_string()),
             common_data: CommonDataService::new(pool.clone()),
+            session: SessionService::new(pool.clone()),
             setup: SetupService::new(pool),
             frontend_origins: vec![FRONTEND_ORIGIN.to_string()],
             auth_cookie_secure: false,

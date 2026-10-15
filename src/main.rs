@@ -16,11 +16,9 @@ use tower_http::{cors::CorsLayer, trace::TraceLayer};
 use tracing_subscriber::EnvFilter;
 
 use auth::AuthService;
-use services::common_data::CommonDataService;
 use state::AppState;
 use structs::Config;
-
-use crate::services::setup::SetupService;
+use services::{common_data::CommonDataService, session::SessionService, setup::SetupService};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -62,6 +60,7 @@ async fn main() -> Result<()> {
         db: db.clone(),
         auth: AuthService::new(db.clone(), dummy_password_hash),
         common_data: CommonDataService::new(db.clone()),
+        session: SessionService::new(db.clone()),
         setup: SetupService::new(db),
         frontend_origins: config.frontend_origins.clone(),
         auth_cookie_secure: config.auth_cookie_secure,
@@ -72,9 +71,9 @@ async fn main() -> Result<()> {
     let allowed_origins = config.frontend_origins
         .iter()
         .map(|origin| {
-            origin.parse::<HeaderValue>().unwrap_or_else(|_| {
-                panic!("Invalid origin in FRONTEND_ORIGINS: {origin}")
-            })
+            origin
+                .parse::<HeaderValue>()
+                .unwrap_or_else(|_| panic!("Invalid origin in FRONTEND_ORIGINS: {origin}"))
         })
         .collect::<Vec<_>>();
     let cors = CorsLayer::new()
@@ -86,10 +85,7 @@ async fn main() -> Result<()> {
             Method::PATCH,
             Method::DELETE,
         ])
-        .allow_headers(
-            [header::CONTENT_TYPE,
-            header::ACCEPT]
-        )
+        .allow_headers([header::CONTENT_TYPE, header::ACCEPT])
         .allow_credentials(true);
 
     // Build the application with routes and middleware
