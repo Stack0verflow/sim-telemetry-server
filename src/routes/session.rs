@@ -470,3 +470,6 @@ fn service_error(error: SessionServiceError) -> ApiError {
         SessionServiceError::Internal => ApiError::internal(),
     }
 }
+
+#[cfg(test)]
+mod tests;

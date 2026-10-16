@@ -352,8 +352,8 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        AnalysisMetrics, LapWithoutSessionId, Session, SessionSyncResponse, SessionSyncResult,
-        SessionUpsertRequest, SessionWithLaps, SessionWithUsername,
+        AnalysisFeedback, AnalysisMetrics, LapWithoutSessionId, Session, SessionSyncResponse,
+        SessionSyncResult, SessionUpsertRequest, SessionWithLaps, SessionWithUsername,
     };
     use crate::models::sync::SyncStatus;
 
@@ -391,6 +391,20 @@ mod tests {
     }
 
     #[test]
+    fn analysis_feedback_round_trips_with_snake_case_fields() {
+        let source = r#"[{"feedback_type":"braking","message":"Brake earlier","corner":1,"severity":"medium","confidence":0.8,"estimated_time_loss":120,"evidence":"late braking","supporting_lap_ids":["54a06a9b-ad3d-49c7-8f5c-8ee16f524e23"],"track_position_start":0.1,"track_position_end":0.2}]"#;
+        let feedback: Vec<AnalysisFeedback> = serde_json::from_str(source).unwrap();
+        let serialized = serde_json::to_string(&feedback).unwrap();
+        let round_trip: Vec<AnalysisFeedback> = serde_json::from_str(&serialized).unwrap();
+
+        assert_eq!(round_trip, feedback);
+        assert!(serialized.contains("\"feedback_type\""));
+        assert!(serialized.contains("\"supporting_lap_ids\""));
+        assert!(!serialized.contains("feedbackType"));
+        assert!(!serialized.contains("supportingLapIds"));
+    }
+
+    #[test]
     fn rejects_ownership_nested_session_telemetry_and_unknown_fields() {
         for (field, value) in [
             ("userId", json!(Uuid::new_v4())),
@@ -405,6 +419,11 @@ mod tests {
 
         let mut payload = request_json();
         payload["laps"][0]["sessionId"] = json!(SESSION_ID);
+
+        assert!(serde_json::from_value::<SessionUpsertRequest>(payload).is_err());
+
+        let mut payload = request_json();
+        payload["laps"][0]["telemetry"] = json!([]);
 
         assert!(serde_json::from_value::<SessionUpsertRequest>(payload).is_err());
     }
@@ -443,6 +462,8 @@ mod tests {
         assert_eq!(value["username"], "driver");
         assert_eq!(value["laps"][0]["lapNumber"], 1);
         assert!(value["laps"][0].get("sessionId").is_none());
+        assert!(value.get("telemetry").is_none());
+        assert!(value["laps"][0].get("telemetry").is_none());
     }
 
     #[test]
