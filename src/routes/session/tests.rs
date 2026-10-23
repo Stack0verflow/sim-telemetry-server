@@ -20,7 +20,10 @@ use crate::{
     },
     repositories::session::{self as session_repository, SaveSessionError},
     security,
-    services::{common_data::CommonDataService, session::SessionService, setup::SetupService},
+    services::{
+        common_data::CommonDataService, leaderboard::LeaderboardService, session::SessionService,
+        setup::SetupService,
+    },
     state::AppState,
     structs::AuthCookieSameSite,
 };
@@ -1372,6 +1375,7 @@ fn test_app(pool: PgPool) -> Router {
         db: pool.clone(),
         auth: AuthService::new(pool.clone(), "unused-test-password-hash".to_string()),
         common_data: CommonDataService::new(pool.clone()),
+        leaderboard: LeaderboardService::new(pool.clone()),
         session: SessionService::new(pool.clone()),
         setup: SetupService::new(pool),
         frontend_origins: vec![FRONTEND_ORIGIN.to_string()],

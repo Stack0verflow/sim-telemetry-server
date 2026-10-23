@@ -18,7 +18,10 @@ use tracing_subscriber::EnvFilter;
 use auth::AuthService;
 use state::AppState;
 use structs::Config;
-use services::{common_data::CommonDataService, session::SessionService, setup::SetupService};
+use services::{
+    common_data::CommonDataService, leaderboard::LeaderboardService, session::SessionService,
+    setup::SetupService,
+};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -60,6 +63,7 @@ async fn main() -> Result<()> {
         db: db.clone(),
         auth: AuthService::new(db.clone(), dummy_password_hash),
         common_data: CommonDataService::new(db.clone()),
+        leaderboard: LeaderboardService::new(db.clone()),
         session: SessionService::new(db.clone()),
         setup: SetupService::new(db),
         frontend_origins: config.frontend_origins.clone(),
