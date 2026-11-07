@@ -112,3 +112,28 @@ sqlx migrate info
 ```
 
 Pending migrations are also applied automatically when the server starts.
+
+## Playwright E2E backend
+
+The backend has a separate, guarded PostgreSQL environment for the Angular
+Playwright suite. It uses port `3000` for the API, port `4200` as the only
+frontend origin, and a database whose name must end in `_e2e`.
+
+See [docs/E2E_BACKEND.md](docs/E2E_BACKEND.md) for setup, fixture IDs,
+troubleshooting, and the CI sequence. The short local workflow is:
+
+```sh
+cp .env.e2e.example .env.e2e
+# Replace the local-only database and account password placeholders.
+cargo e2e-db-start
+cargo e2e-prepare
+cargo start-e2e
+```
+
+In another terminal, verify readiness with `cargo e2e-health` or the complete
+HTTP contract with `cargo e2e-smoke`. The frontend repository can then run
+`pnpm e2e --project=chromium`; Playwright starts Angular itself.
+
+> `cargo e2e-prepare` destroys and recreates only the explicitly configured
+> `*_e2e` database. It refuses to run unless both `APP_ENV=e2e` and
+> `ALLOW_E2E_DB_RESET=true` are present.

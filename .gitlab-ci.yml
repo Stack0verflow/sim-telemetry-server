@@ -1,0 +1,70 @@
+stages:
+  - test
+
+e2e-backend:
+  stage: test
+  image: rust:1.96-bookworm
+  timeout: 20 minutes
+
+  services:
+    - name: postgres:18
+      alias: postgres-e2e
+
+  variables:
+    POSTGRES_USER: sim_telemetry_e2e
+    POSTGRES_DB: sim_telemetry_e2e
+    POSTGRES_PASSWORD: "ci_${CI_JOB_ID}_db"
+    E2E_PASSWORD: "E2e-${CI_PIPELINE_ID}-Account1!"
+    CARGO_HOME: "${CI_PROJECT_DIR}/.cargo-cache"
+
+  cache:
+    key: cargo-${CI_COMMIT_REF_SLUG}
+    paths:
+      - .cargo-cache/registry/
+      - .cargo-cache/git/
+      - target/
+
+  before_script:
+    - |
+      printf '%s\n' \
+        'APP_ENV=e2e' \
+        'ALLOW_E2E_DB_RESET=true' \
+        'SERVER_HOST=127.0.0.1' \
+        'SERVER_PORT=3000' \
+        'FRONTEND_ORIGINS=http://localhost:4200' \
+        'AUTH_COOKIE_SECURE=false' \
+        'AUTH_COOKIE_SAME_SITE=Lax' \
+        'RUST_LOG=info,tower_http=info' \
+        'E2E_DB_USER=sim_telemetry_e2e' \
+        "E2E_DB_PASSWORD=${POSTGRES_PASSWORD}" \
+        'E2E_DB_NAME=sim_telemetry_e2e' \
+        'E2E_DB_PORT=5432' \
+        "DATABASE_URL=postgres://sim_telemetry_e2e:${POSTGRES_PASSWORD}@postgres-e2e:5432/sim_telemetry_e2e" \
+        'E2E_USERNAME=e2e-driver' \
+        'E2E_EMAIL=e2e-driver@example.test' \
+        "E2E_PASSWORD=${E2E_PASSWORD}" \
+        > .env.e2e
+
+  script:
+    - cargo e2e-check-safety
+    - cargo test e2e::tests::reset_safety_rejects_non_e2e_configuration
+    - cargo e2e-prepare
+    - |
+      set -a
+      . ./.env.e2e
+      set +a
+      cargo test -- --test-threads=4
+    - |
+      cargo start-e2e > e2e-backend.log 2>&1 &
+      echo $! > e2e-backend.pid
+    - cargo e2e-health
+    - cargo e2e-smoke
+
+  after_script:
+    - if [ -f e2e-backend.pid ]; then kill "$(cat e2e-backend.pid)" 2>/dev/null || true; fi
+
+  artifacts:
+    when: on_failure
+    expire_in: 1 week
+    paths:
+      - e2e-backend.log

@@ -1,0 +1,11 @@
+[alias]
+e2e-check-safety = "run --bin e2e -- check-safety"
+e2e-db-start = "run --bin e2e -- db-start"
+e2e-db-reset = "run --bin e2e -- db-reset"
+e2e-db-migrate = "run --bin e2e -- db-migrate"
+e2e-db-seed = "run --bin e2e -- db-seed"
+e2e-prepare = "run --bin e2e -- prepare"
+start-e2e = "run --bin e2e -- server"
+e2e-health = "run --bin e2e -- health"
+e2e-smoke = "run --bin e2e -- smoke"
+e2e-cleanup = "run --bin e2e -- cleanup"

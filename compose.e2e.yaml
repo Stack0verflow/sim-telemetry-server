@@ -1,0 +1,21 @@
+name: sim-telemetry-e2e
+
+services:
+  postgres-e2e:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: ${E2E_DB_USER:?Set E2E_DB_USER in .env.e2e}
+      POSTGRES_PASSWORD: ${E2E_DB_PASSWORD:?Set E2E_DB_PASSWORD in .env.e2e}
+      POSTGRES_DB: ${E2E_DB_NAME:?Set E2E_DB_NAME in .env.e2e}
+    ports:
+      - "127.0.0.1:${E2E_DB_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - postgres_e2e_data:/var/lib/postgresql
+
+volumes:
+  postgres_e2e_data:
