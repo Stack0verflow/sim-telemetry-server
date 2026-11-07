@@ -114,3 +114,89 @@ pub fn generate_session_token() -> String {
 pub fn hash_session_token(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
+
+#[cfg(test)]
+mod tests {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+
+    use super::{
+        generate_session_token, hash_password, hash_password_sync, hash_session_token,
+        verify_password,
+    };
+
+    #[tokio::test]
+    async fn password_hashes_verify_only_the_original_password() {
+        let password = "CorrectHorseBatteryStaple1!";
+        let synchronous_hash = hash_password_sync(password).expect("password should hash");
+        let asynchronous_hash = hash_password(password.to_string())
+            .await
+            .expect("password should hash asynchronously");
+
+        assert!(synchronous_hash.starts_with("$argon2"));
+        assert!(asynchronous_hash.starts_with("$argon2"));
+        assert_ne!(synchronous_hash, asynchronous_hash, "hashes should use unique salts");
+        assert!(
+            verify_password(password.to_string(), synchronous_hash)
+                .await
+                .expect("valid hash should be verifiable")
+        );
+        assert!(
+            !verify_password("WrongPassword2@".to_string(), asynchronous_hash)
+                .await
+                .expect("valid hash should be verifiable")
+        );
+    }
+
+    #[tokio::test]
+    async fn malformed_password_hash_is_rejected() {
+        assert!(
+            verify_password("password".to_string(), "not-a-password-hash".to_string())
+                .await
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn session_tokens_are_unique_url_safe_32_byte_values() {
+        let first = generate_session_token();
+        let second = generate_session_token();
+
+        assert_ne!(first, second);
+        assert_eq!(first.len(), 43);
+        assert_eq!(second.len(), 43);
+        assert!(!first.contains('='));
+        assert_eq!(
+            URL_SAFE_NO_PAD
+                .decode(first)
+                .expect("session token should be URL-safe base64")
+                .len(),
+            32
+        );
+        assert_eq!(
+            URL_SAFE_NO_PAD
+                .decode(second)
+                .expect("session token should be URL-safe base64")
+                .len(),
+            32
+        );
+    }
+
+    #[test]
+    fn session_token_hashing_is_deterministic_sha256() {
+        let expected = vec![
+            0xc1, 0x01, 0xe9, 0x11, 0x46, 0x9c, 0x96, 0x91, 0x71, 0x04, 0x0b, 0x50, 0xd7,
+            0x05, 0x43, 0x31, 0x3c, 0xf9, 0x68, 0xfd, 0xef, 0x5b, 0xac, 0xc7, 0x80, 0x77,
+            0x6f, 0x8f, 0xb3, 0x99, 0xab, 0x36,
+        ];
+
+        assert_eq!(hash_session_token("session-token"), expected);
+        assert_eq!(
+            hash_session_token("session-token"),
+            hash_session_token("session-token")
+        );
+        assert_ne!(
+            hash_session_token("session-token"),
+            hash_session_token("different-token")
+        );
+    }
+}

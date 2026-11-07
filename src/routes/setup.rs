@@ -528,7 +528,7 @@ async fn get_setup_by_id(
 
 /**
  * Checks if the current user has administrative privileges.
- * 
+ *
  * # NOTE
  * This function currently always returns an `ApiError::unauthenticated()` and does not perform actual administrative checks,
  * it is only preserved for later use.
@@ -587,7 +587,7 @@ mod tests {
         http::{Method, Request, StatusCode, header},
         response::Response,
     };
-    use serde_json::Value;
+    use serde_json::{Value, json};
     use sqlx::PgPool;
     use tower::ServiceExt;
     use uuid::Uuid;
@@ -795,7 +795,10 @@ mod tests {
             .await
             .expect("viewer favorite list request should complete");
         assert_eq!(viewer_list_response.status(), StatusCode::OK);
-        assert_eq!(response_json(viewer_list_response).await, serde_json::json!([]));
+        assert_eq!(
+            response_json(viewer_list_response).await,
+            serde_json::json!([])
+        );
 
         let owner_list_response = app
             .clone()
@@ -840,6 +843,603 @@ mod tests {
         let delete_body = response_json(delete_response).await;
         assert_eq!(delete_body["id"], setup_id.to_string());
         assert_eq!(delete_body["isFavorite"], false);
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn setup_queries_enforce_visibility_and_return_manifests(
+        pool: PgPool,
+    ) -> sqlx::Result<()> {
+        let owner_id = create_user(&pool, "query-owner").await?;
+        let viewer_id = create_user(&pool, "query-viewer").await?;
+        let owner_token = create_session(&pool, owner_id, "query-owner-session").await?;
+        let viewer_token = create_session(&pool, viewer_id, "query-viewer-session").await?;
+        let public_setup_id = create_setup(&pool, owner_id, true).await?;
+        let private_setup_id = create_setup(&pool, owner_id, false).await?;
+        create_setup_value(&pool, public_setup_id).await?;
+        create_setup_value(&pool, private_setup_id).await?;
+        let app = test_app(pool);
+
+        let public_response = app
+            .clone()
+            .oneshot(request(Method::GET, "/setups/public", None, false))
+            .await
+            .expect("public setup list request should complete");
+        assert_eq!(public_response.status(), StatusCode::OK);
+
+        let public_body = response_json(public_response).await;
+        let public_setups = public_body
+            .as_array()
+            .expect("public setup response should be an array");
+        assert_eq!(public_setups.len(), 1);
+        assert_eq!(public_setups[0]["id"], public_setup_id.to_string());
+
+        let anonymous_user_response = app
+            .clone()
+            .oneshot(request(
+                Method::GET,
+                &format!("/setups/user/{owner_id}"),
+                None,
+                false,
+            ))
+            .await
+            .expect("anonymous user setup request should complete");
+        assert_eq!(anonymous_user_response.status(), StatusCode::OK);
+        assert_eq!(
+            response_json(anonymous_user_response)
+                .await
+                .as_array()
+                .expect("user setup response should be an array")
+                .len(),
+            1
+        );
+
+        let owner_user_response = app
+            .clone()
+            .oneshot(request(
+                Method::GET,
+                &format!("/setups/user/{owner_id}"),
+                Some(&owner_token),
+                false,
+            ))
+            .await
+            .expect("owner user setup request should complete");
+        assert_eq!(owner_user_response.status(), StatusCode::OK);
+        assert_eq!(
+            response_json(owner_user_response)
+                .await
+                .as_array()
+                .expect("owner setup response should be an array")
+                .len(),
+            2
+        );
+
+        let own_response = app
+            .clone()
+            .oneshot(request(
+                Method::GET,
+                "/setups/me",
+                Some(&owner_token),
+                false,
+            ))
+            .await
+            .expect("own setup request should complete");
+        assert_eq!(own_response.status(), StatusCode::OK);
+        assert_eq!(
+            response_json(own_response)
+                .await
+                .as_array()
+                .expect("own setup response should be an array")
+                .len(),
+            2
+        );
+
+        let manifest_response = app
+            .clone()
+            .oneshot(request(
+                Method::GET,
+                "/setups/me/manifest",
+                Some(&owner_token),
+                false,
+            ))
+            .await
+            .expect("manifest request should complete");
+        assert_eq!(manifest_response.status(), StatusCode::OK);
+
+        let manifests = response_json(manifest_response).await;
+        assert_eq!(
+            manifests
+                .as_array()
+                .expect("manifest response should be an array")
+                .len(),
+            2
+        );
+
+        let hidden_response = app
+            .clone()
+            .oneshot(request(
+                Method::GET,
+                &format!("/setups/{private_setup_id}"),
+                None,
+                false,
+            ))
+            .await
+            .expect("hidden setup request should complete");
+        assert_api_error(hidden_response, StatusCode::NOT_FOUND, "SETUP_NOT_FOUND").await;
+
+        let owner_detail_response = app
+            .clone()
+            .oneshot(request(
+                Method::GET,
+                &format!("/setups/{private_setup_id}"),
+                Some(&owner_token),
+                false,
+            ))
+            .await
+            .expect("owner detail request should complete");
+        assert_eq!(owner_detail_response.status(), StatusCode::OK);
+        assert_eq!(
+            response_json(owner_detail_response).await["values"][0]["key"],
+            "Pressure"
+        );
+
+        let visibility_response = app
+            .clone()
+            .oneshot(json_request(
+                Method::PATCH,
+                &format!("/setups/{private_setup_id}/visibility"),
+                Some(&owner_token),
+                json!({ "isPublic": true }),
+            ))
+            .await
+            .expect("visibility update request should complete");
+        assert_eq!(visibility_response.status(), StatusCode::OK);
+        assert_eq!(response_json(visibility_response).await["isPublic"], true);
+
+        let foreign_visibility_response = app
+            .clone()
+            .oneshot(json_request(
+                Method::PATCH,
+                &format!("/setups/{private_setup_id}/visibility"),
+                Some(&viewer_token),
+                json!({ "isPublic": false }),
+            ))
+            .await
+            .expect("foreign visibility request should complete");
+        assert_api_error(
+            foreign_visibility_response,
+            StatusCode::NOT_FOUND,
+            "SETUP_NOT_FOUND",
+        )
+        .await;
+
+        let newly_public_response = app
+            .clone()
+            .oneshot(request(
+                Method::GET,
+                &format!("/setups/{private_setup_id}"),
+                None,
+                false,
+            ))
+            .await
+            .expect("newly public setup request should complete");
+        assert_eq!(newly_public_response.status(), StatusCode::OK);
+
+        let missing_user_response = app
+            .clone()
+            .oneshot(request(
+                Method::GET,
+                &format!("/setups/user/{}", Uuid::new_v4()),
+                None,
+                false,
+            ))
+            .await
+            .expect("missing user request should complete");
+        assert_api_error(
+            missing_user_response,
+            StatusCode::NOT_FOUND,
+            "USER_NOT_FOUND",
+        )
+        .await;
+
+        let admin_response = app
+            .oneshot(request(Method::GET, "/setups", Some(&owner_token), false))
+            .await
+            .expect("admin setup request should complete");
+        assert_api_error(admin_response, StatusCode::UNAUTHORIZED, "UNAUTHENTICATED").await;
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn setup_sync_upsert_and_delete_workflow(pool: PgPool) -> sqlx::Result<()> {
+        let owner_id = create_user(&pool, "sync-owner").await?;
+        let other_id = create_user(&pool, "sync-other").await?;
+        let owner_token = create_session(&pool, owner_id, "sync-owner-session").await?;
+        let other_token = create_session(&pool, other_id, "sync-other-session").await?;
+        let app = test_app(pool.clone());
+        let setup_id = Uuid::new_v4();
+
+        let created_response = app
+            .clone()
+            .oneshot(json_request(
+                Method::POST,
+                "/setups/upsert",
+                Some(&owner_token),
+                setup_payload(
+                    setup_id,
+                    "Created setup",
+                    "created-hash",
+                    "2026-01-01T01:00:00Z",
+                    false,
+                    26.5,
+                ),
+            ))
+            .await
+            .expect("create setup request should complete");
+        assert_eq!(created_response.status(), StatusCode::OK);
+
+        let created_body = response_json(created_response).await;
+        assert_eq!(created_body["results"][0]["id"], setup_id.to_string());
+        assert_eq!(created_body["results"][0]["status"], "created");
+
+        let unchanged_response = app
+            .clone()
+            .oneshot(json_request(
+                Method::POST,
+                "/setups/upsert",
+                Some(&owner_token),
+                setup_payload(
+                    setup_id,
+                    "Created setup",
+                    "created-hash",
+                    "2026-01-01T01:00:00Z",
+                    false,
+                    26.5,
+                ),
+            ))
+            .await
+            .expect("unchanged setup request should complete");
+        assert_eq!(unchanged_response.status(), StatusCode::OK);
+        assert_eq!(
+            response_json(unchanged_response).await["results"][0]["status"],
+            "unchanged"
+        );
+
+        let updated_payload = setup_payload(
+            setup_id,
+            "Updated setup",
+            "updated-hash",
+            "2026-01-02T01:00:00Z",
+            true,
+            27.8,
+        );
+        let updated_response = app
+            .clone()
+            .oneshot(json_request(
+                Method::POST,
+                "/setups/upsert",
+                Some(&owner_token),
+                updated_payload.clone(),
+            ))
+            .await
+            .expect("updated setup request should complete");
+        assert_eq!(updated_response.status(), StatusCode::OK);
+        assert_eq!(
+            response_json(updated_response).await["results"][0]["status"],
+            "updated"
+        );
+
+        let updated_detail_response = app
+            .clone()
+            .oneshot(request(
+                Method::GET,
+                &format!("/setups/{setup_id}"),
+                None,
+                false,
+            ))
+            .await
+            .expect("updated setup detail request should complete");
+        assert_eq!(updated_detail_response.status(), StatusCode::OK);
+
+        let updated_detail = response_json(updated_detail_response).await;
+        assert_eq!(updated_detail["name"], "Updated setup");
+        assert_eq!(updated_detail["values"][0]["value"], 27.8);
+
+        let second_setup_id = Uuid::new_v4();
+        let sync_response = app
+            .clone()
+            .oneshot(json_request(
+                Method::POST,
+                "/setups/sync",
+                Some(&owner_token),
+                json!([
+                    updated_payload,
+                    setup_payload(
+                        second_setup_id,
+                        "Synced setup",
+                        "synced-hash",
+                        "2026-01-03T01:00:00Z",
+                        false,
+                        25.1,
+                    )
+                ]),
+            ))
+            .await
+            .expect("setup sync request should complete");
+        assert_eq!(sync_response.status(), StatusCode::OK);
+
+        let sync_body = response_json(sync_response).await;
+        assert_eq!(sync_body["results"][0]["status"], "unchanged");
+        assert_eq!(sync_body["results"][1]["status"], "created");
+
+        let foreign_upsert_response = app
+            .clone()
+            .oneshot(json_request(
+                Method::POST,
+                "/setups/upsert",
+                Some(&other_token),
+                setup_payload(
+                    setup_id,
+                    "Stolen setup",
+                    "foreign-hash",
+                    "2026-01-04T01:00:00Z",
+                    true,
+                    30.0,
+                ),
+            ))
+            .await
+            .expect("foreign setup request should complete");
+        assert_api_error(
+            foreign_upsert_response,
+            StatusCode::NOT_FOUND,
+            "SETUP_NOT_FOUND",
+        )
+        .await;
+
+        let invalid_json_response = app
+            .clone()
+            .oneshot(raw_json_request(
+                Method::POST,
+                "/setups/upsert",
+                Some(&owner_token),
+                "{",
+            ))
+            .await
+            .expect("invalid JSON request should complete");
+        assert_api_error(
+            invalid_json_response,
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+        )
+        .await;
+
+        let delete_one_response = app
+            .clone()
+            .oneshot(request(
+                Method::DELETE,
+                &format!("/setups/{second_setup_id}"),
+                Some(&owner_token),
+                true,
+            ))
+            .await
+            .expect("single setup delete request should complete");
+        assert_eq!(delete_one_response.status(), StatusCode::OK);
+
+        let delete_one_body = response_json(delete_one_response).await;
+        assert_eq!(
+            delete_one_body["results"][0]["id"],
+            second_setup_id.to_string()
+        );
+        assert_eq!(delete_one_body["results"][0]["status"], "deleted");
+
+        let repeated_delete_response = app
+            .clone()
+            .oneshot(request(
+                Method::DELETE,
+                &format!("/setups/{second_setup_id}"),
+                Some(&owner_token),
+                true,
+            ))
+            .await
+            .expect("repeated setup delete request should complete");
+        assert_api_error(
+            repeated_delete_response,
+            StatusCode::NOT_FOUND,
+            "SETUP_NOT_FOUND",
+        )
+        .await;
+
+        let extra_setup_id = create_setup(&pool, owner_id, false).await?;
+        let delete_all_response = app
+            .oneshot(request(
+                Method::DELETE,
+                "/setups/me",
+                Some(&owner_token),
+                true,
+            ))
+            .await
+            .expect("bulk setup delete request should complete");
+        assert_eq!(delete_all_response.status(), StatusCode::OK);
+
+        let delete_all_body = response_json(delete_all_response).await;
+        let deleted_ids: Vec<String> = delete_all_body["results"]
+            .as_array()
+            .expect("bulk delete response should contain results")
+            .iter()
+            .map(|result| {
+                result["id"]
+                    .as_str()
+                    .expect("deleted setup ID should be a string")
+                    .to_string()
+            })
+            .collect();
+        assert!(deleted_ids.contains(&setup_id.to_string()));
+        assert!(deleted_ids.contains(&extra_setup_id.to_string()));
+
+        let remaining_setup_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM setups WHERE user_id = $1")
+                .bind(owner_id)
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(remaining_setup_count, 0);
+
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn setup_routes_reject_missing_sessions_invalid_ids_and_malformed_json(
+        pool: PgPool,
+    ) -> sqlx::Result<()> {
+        let user_id = create_user(&pool, "guard-owner").await?;
+        let expired_token = create_session(&pool, user_id, "expired-setup-session").await?;
+        sqlx::query("UPDATE auth_sessions SET expires_at = NOW() - INTERVAL '1 minute'")
+            .execute(&pool)
+            .await?;
+        let app = test_app(pool);
+        let setup_id = Uuid::new_v4();
+        let payload = setup_payload(
+            setup_id,
+            "Guarded setup",
+            "guarded-hash",
+            "2026-01-01T01:00:00Z",
+            false,
+            27.0,
+        );
+
+        let unauthenticated_requests = vec![
+            request(Method::GET, "/setups/me", None, false),
+            request(Method::GET, "/setups/me/favorites", None, false),
+            request(Method::GET, "/setups/me/manifest", None, false),
+            json_request(Method::POST, "/setups/sync", None, json!([])),
+            json_request(Method::POST, "/setups/upsert", None, payload),
+            json_request(
+                Method::PATCH,
+                &format!("/setups/{setup_id}/visibility"),
+                None,
+                json!({ "isPublic": true }),
+            ),
+            request(
+                Method::PUT,
+                &format!("/setups/{setup_id}/favorite"),
+                None,
+                true,
+            ),
+            request(
+                Method::DELETE,
+                &format!("/setups/{setup_id}/favorite"),
+                None,
+                true,
+            ),
+            request(Method::DELETE, "/setups/me", None, true),
+            request(
+                Method::DELETE,
+                &format!("/setups/{setup_id}"),
+                None,
+                true,
+            ),
+        ];
+
+        for request in unauthenticated_requests {
+            let response = app
+                .clone()
+                .oneshot(request)
+                .await
+                .expect("unauthenticated setup request should complete");
+            assert_api_error(response, StatusCode::UNAUTHORIZED, "UNAUTHENTICATED").await;
+        }
+
+        let expired_response = app
+            .clone()
+            .oneshot(request(
+                Method::GET,
+                "/setups/me",
+                Some(&expired_token),
+                false,
+            ))
+            .await
+            .expect("expired-session request should complete");
+        assert_api_error(
+            expired_response,
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHENTICATED",
+        )
+        .await;
+
+        for request in [
+            raw_json_request(Method::POST, "/setups/sync", Some(&expired_token), "{"),
+            raw_json_request(
+                Method::PATCH,
+                &format!("/setups/{setup_id}/visibility"),
+                Some(&expired_token),
+                "{",
+            ),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(request)
+                .await
+                .expect("malformed setup request should complete");
+            assert_api_error(response, StatusCode::BAD_REQUEST, "INVALID_REQUEST").await;
+        }
+
+        let invalid_id_requests = [
+            (
+                request(Method::GET, "/setups/user/not-a-uuid", None, false),
+                "userId",
+            ),
+            (
+                request(Method::GET, "/setups/not-a-uuid", None, false),
+                "setupId",
+            ),
+            (
+                json_request(
+                    Method::PATCH,
+                    "/setups/not-a-uuid/visibility",
+                    None,
+                    json!({ "isPublic": true }),
+                ),
+                "setupId",
+            ),
+            (
+                request(
+                    Method::PUT,
+                    "/setups/not-a-uuid/favorite",
+                    None,
+                    true,
+                ),
+                "setupId",
+            ),
+            (
+                request(
+                    Method::DELETE,
+                    "/setups/not-a-uuid/favorite",
+                    None,
+                    true,
+                ),
+                "setupId",
+            ),
+            (
+                request(Method::DELETE, "/setups/not-a-uuid", None, true),
+                "setupId",
+            ),
+        ];
+
+        for (request, field) in invalid_id_requests {
+            let response = app
+                .clone()
+                .oneshot(request)
+                .await
+                .expect("invalid-ID setup request should complete");
+            assert_api_error_field(
+                response,
+                StatusCode::BAD_REQUEST,
+                "VALIDATION_ERROR",
+                field,
+            )
+            .await;
+        }
 
         Ok(())
     }
@@ -972,11 +1572,11 @@ mod tests {
 
     /**
      * Creates a test setup value in the database for the given setup.
-
+     *
      * # Arguments
      * * `pool` - The PostgreSQL connection pool to be used by the application.
      * * `setup_id` - The ID of the setup for which the value is being created.
-
+     *
      * # Returns
      * An empty result indicating success or failure.
      */
@@ -987,22 +1587,22 @@ mod tests {
             VALUES ($1, 'Tyres', 'Pressure', 27.5, 'psi')
             "#,
         )
-            .bind(setup_id)
-            .execute(pool)
-            .await?;
+        .bind(setup_id)
+        .execute(pool)
+        .await?;
 
         Ok(())
     }
 
     /**
      * Creates an HTTP request.
-
+     *
      * # Arguments
      * * `method` - The HTTP method to be used for the request.
      * * `uri` - The URI for the request.
      * * `session_token` - An optional session token to be included as a cookie.
      * * `include_origin` - A boolean indicating whether the `Origin` header should be included.
-
+     *
      * # Returns
      * The constructed HTTP request.
      */
@@ -1028,11 +1628,120 @@ mod tests {
     }
 
     /**
-     * Parses the JSON body from an HTTP response.
+     * Creates a JSON HTTP request.
+     *
+     * # Arguments
+     * * `method` - The HTTP method to be used for the request.
+     * * `uri` - The URI for the request.
+     * * `session_token` - An optional session token to be included as a cookie.
+     * * `body` - The JSON body to be included in the request.
+     *
+     * # Returns
+     * The constructed HTTP request.
+     */
+    fn json_request(
+        method: Method,
+        uri: &str,
+        session_token: Option<&str>,
+        body: Value,
+    ) -> Request<Body> {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::ORIGIN, FRONTEND_ORIGIN)
+            .header(header::CONTENT_TYPE, "application/json");
 
+        if let Some(session_token) = session_token {
+            builder = builder.header(header::COOKIE, format!("sim_session={session_token}"));
+        }
+
+        builder
+            .body(Body::from(body.to_string()))
+            .expect("test request should be valid")
+    }
+
+    /**
+     * Creates a raw JSON HTTP request.
+     *
+     * # Arguments
+     * * `method` - The HTTP method to be used for the request.
+     * * `uri` - The URI for the request.
+     * * `session_token` - An optional session token to be included as a cookie.
+     * * `body` - The raw JSON body to be included in the request.
+     *
+     * # Returns
+     * The constructed HTTP request.
+     */
+    fn raw_json_request(
+        method: Method,
+        uri: &str,
+        session_token: Option<&str>,
+        body: &str,
+    ) -> Request<Body> {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::ORIGIN, FRONTEND_ORIGIN)
+            .header(header::CONTENT_TYPE, "application/json");
+
+        if let Some(session_token) = session_token {
+            builder = builder.header(header::COOKIE, format!("sim_session={session_token}"));
+        }
+
+        builder
+            .body(Body::from(body.to_string()))
+            .expect("test request should be valid")
+    }
+
+    /**
+     * Creates a setup payload as a JSON value.
+     *
+     * # Arguments
+     * * `id` - The unique identifier for the setup.
+     * * `name` - The name of the setup.
+     * * `values_hash` - The hash of the setup values.
+     * * `last_updated_at` - The timestamp of the last update.
+     * * `is_public` - A boolean indicating whether the setup is public.
+     * * `pressure` - The tyre pressure value.
+     *
+     * # Returns
+     * The constructed JSON value representing the setup.
+     */
+    fn setup_payload(
+        id: Uuid,
+        name: &str,
+        values_hash: &str,
+        last_updated_at: &str,
+        is_public: bool,
+        pressure: f64,
+    ) -> Value {
+        json!({
+            "id": id,
+            "name": name,
+            "gameId": GAME_ID,
+            "trackId": TRACK_ID,
+            "carId": null,
+            "conditions": "Dry",
+            "valuesHash": values_hash,
+            "createdAt": "2026-01-01T00:00:00Z",
+            "lastUpdatedAt": last_updated_at,
+            "isPublic": is_public,
+            "values": [{
+                "category": "Tyres",
+                "key": "Pressure",
+                "value": pressure,
+                "additionalValue": null,
+                "unit": "psi"
+            }]
+        })
+    }
+
+    /**
+     * Parses the JSON body from an HTTP response.
+     *
      * # Arguments
      * * `response` - The HTTP response from which the JSON body will be extracted.
-
+     *
      * # Returns
      * The parsed JSON value contained in the response body.
      */
@@ -1042,5 +1751,39 @@ mod tests {
             .expect("response body should be readable");
 
         serde_json::from_slice(&body).expect("response body should contain valid JSON")
+    }
+
+    /**
+     * Asserts that an API response contains the expected error.
+     *
+     * # Arguments
+     * * `response` - The HTTP response to be checked.
+     * * `status` - The expected HTTP status code.
+     * * `code` - The expected error code in the response body.
+     */
+    async fn assert_api_error(response: Response, status: StatusCode, code: &str) {
+        assert_eq!(response.status(), status);
+        assert_eq!(response_json(response).await["error"]["code"], code);
+    }
+
+    /**
+     * Asserts that an API response contains the expected error for a specific field.
+     *
+     * # Arguments
+     * * `response` - The HTTP response to be checked.
+     * * `status` - The expected HTTP status code.
+     * * `code` - The expected error code in the response body.
+     * * `field` - The expected field associated with the error.
+     */
+    async fn assert_api_error_field(
+        response: Response,
+        status: StatusCode,
+        code: &str,
+        field: &str,
+    ) {
+        assert_eq!(response.status(), status);
+        let body = response_json(response).await;
+        assert_eq!(body["error"]["code"], code);
+        assert_eq!(body["error"]["field"], field);
     }
 }

@@ -363,6 +363,50 @@ async fn leaderboard_rejects_every_missing_or_invalid_query_parameter(
     Ok(())
 }
 
+#[sqlx::test]
+async fn leaderboard_maps_query_extraction_and_database_failures(
+    pool: PgPool,
+) -> sqlx::Result<()> {
+    let app = test_app(pool.clone());
+
+    let malformed_query_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/leaderboards?gameId=first&gameId=second")
+                .body(Body::empty())
+                .expect("test request should be valid"),
+        )
+        .await
+        .expect("malformed query request should complete");
+    assert_eq!(malformed_query_response.status(), StatusCode::BAD_REQUEST);
+    let malformed_body = response_json(malformed_query_response).await;
+    assert_eq!(malformed_body["error"]["code"], "VALIDATION_ERROR");
+    assert_eq!(malformed_body["error"]["field"], "query");
+
+    pool.close().await;
+
+    let database_error_response = app
+        .oneshot(
+            Request::builder()
+                .uri("/leaderboards/options")
+                .body(Body::empty())
+                .expect("test request should be valid"),
+        )
+        .await
+        .expect("database-error request should complete");
+    assert_eq!(
+        database_error_response.status(),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert_eq!(
+        response_json(database_error_response).await["error"]["code"],
+        "INTERNAL_ERROR"
+    );
+
+    Ok(())
+}
+
 /**
  * Creates a test application instance with the given database pool.
  */

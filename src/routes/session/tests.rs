@@ -388,6 +388,107 @@ async fn repository_bulk_failure_rolls_back_all_writes(pool: PgPool) -> sqlx::Re
 }
 
 #[sqlx::test]
+async fn repository_handles_empty_missing_and_supporting_lap_edges(
+    pool: PgPool,
+) -> sqlx::Result<()> {
+    assert!(session_repository::get_all_sessions(&pool).await?.is_empty());
+    assert!(
+        session_repository::get_all_sessions_by_user(&pool, Uuid::new_v4())
+            .await?
+            .is_none()
+    );
+    assert!(
+        session_repository::get_session_by_id(&pool, Uuid::new_v4())
+            .await?
+            .is_none()
+    );
+
+    let user_id = create_user(&pool, "repository-edge-owner").await?;
+    let empty_session_id = test_uuid(43);
+    let empty_request = typed_request(&session_payload(
+        empty_session_id,
+        &[],
+        &metadata_hash('d'),
+        false,
+    ));
+    session_repository::upsert_session_with_laps(&pool, empty_request, user_id)
+        .await
+        .expect("session without laps should be stored");
+
+    let all_sessions = session_repository::get_all_sessions(&pool).await?;
+    assert_eq!(all_sessions.len(), 1);
+    assert_eq!(all_sessions[0].session.session.id, empty_session_id);
+    assert!(all_sessions[0].laps.is_empty());
+
+    let self_supported_session_id = test_uuid(44);
+    let first_lap_id = test_uuid(45);
+    let mut self_supported = session_payload(
+        self_supported_session_id,
+        &[first_lap_id],
+        &metadata_hash('e'),
+        false,
+    );
+    set_supporting_laps(&mut self_supported, &[first_lap_id]);
+    session_repository::upsert_session_with_laps(
+        &pool,
+        typed_request(&self_supported),
+        user_id,
+    )
+        .await
+        .expect("submitted lap should be accepted as supporting evidence");
+
+    let replacement_lap_id = test_uuid(46);
+    let mut replacement = session_payload(
+        self_supported_session_id,
+        &[replacement_lap_id],
+        &metadata_hash('f'),
+        false,
+    );
+    set_supporting_laps(&mut replacement, &[first_lap_id]);
+    session_repository::upsert_session_with_laps(&pool, typed_request(&replacement), user_id)
+        .await
+        .expect("existing lap from the same session should be accepted");
+
+    let target_session_id = test_uuid(47);
+    let target_lap_id = test_uuid(48);
+    let mut target = typed_request(&session_payload(
+        target_session_id,
+        &[target_lap_id],
+        &metadata_hash('1'),
+        false,
+    ));
+    target.game_id = Uuid::parse_str(OTHER_GAME_ID).unwrap();
+    target.layout_id = Uuid::parse_str(OTHER_TRACK_LAYOUT_ID).unwrap();
+    target.car_id = OTHER_CAR_ID.into();
+    session_repository::upsert_session_with_laps(&pool, target.clone(), user_id)
+        .await
+        .expect("incompatible target fixture should be stored");
+
+    let source_session_id = test_uuid(49);
+    let mut source = session_payload(
+        source_session_id,
+        &[test_uuid(50)],
+        &metadata_hash('2'),
+        false,
+    );
+    set_supporting_laps(&mut source, &[target_lap_id]);
+    target.metadata_hash = metadata_hash('3');
+    target.laps.clear();
+
+    let error = session_repository::sync_sessions(
+        &pool,
+        vec![typed_request(&source), target],
+        user_id,
+    )
+        .await
+        .expect_err("incompatible supporting session should be rejected");
+    assert!(matches!(error, SaveSessionError::IncompatibleSupportingLap));
+    assert_eq!(session_count(&pool, source_session_id).await?, 0);
+
+    Ok(())
+}
+
+#[sqlx::test]
 async fn routes_enforce_authentication_origin_and_json_contract(pool: PgPool) -> sqlx::Result<()> {
     let user_id = create_user(&pool, "route-guard-owner").await?;
     let token = create_auth_session(&pool, user_id, "route-guard-token").await?;
